@@ -4,11 +4,44 @@ import { useEffect, useMemo, useState } from "react";
 import { DiagnosisPanel } from "@/components/tool/DiagnosisPanel";
 import { AppHeader } from "@/components/tool/AppHeader";
 import { UploadPanel } from "@/components/tool/UploadPanel";
-import type { ModelId } from "@/lib/models";
+import {
+  isCustomId,
+  loadCustomModels,
+  saveCustomModels,
+  toRequest,
+  type CustomModel,
+} from "@/lib/custom-models";
 import type { ChatMessage, DiagnosisResult } from "@/lib/types";
 
 export default function Home() {
-  const [modelId, setModelId] = useState<ModelId>("gemini-flash");
+  const [modelId, setModelId] = useState<string>("gemini-flash");
+  const [customModels, setCustomModels] = useState<CustomModel[]>([]);
+
+  // Load "My models" from this browser after the page opens.
+  useEffect(() => {
+    const stored = loadCustomModels();
+    if (stored.length) queueMicrotask(() => setCustomModels(stored));
+  }, []);
+
+  function addCustom(model: CustomModel) {
+    const next = [...customModels, model];
+    setCustomModels(next);
+    saveCustomModels(next);
+    setModelId(model.id);
+  }
+
+  function deleteCustom(id: string) {
+    const next = customModels.filter((model) => model.id !== id);
+    setCustomModels(next);
+    saveCustomModels(next);
+    if (modelId === id) setModelId("gemini-flash");
+  }
+
+  function customPayload() {
+    if (!isCustomId(modelId)) return null;
+    const model = customModels.find((item) => item.id === modelId);
+    return model ? toRequest(model) : null;
+  }
   const [file, setFile] = useState<File | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [chatting, setChatting] = useState(false);
@@ -48,6 +81,7 @@ export default function Home() {
           modelId,
           imageName: file.name,
           imageDataUrl,
+          custom: customPayload(),
         }),
       });
       const data = (await response.json()) as {
@@ -106,6 +140,7 @@ export default function Home() {
           message,
           diagnosis,
           imageDataUrl,
+          custom: customPayload(),
         }),
       });
       const data = (await response.json()) as { reply?: string; error?: string };
@@ -129,6 +164,9 @@ export default function Home() {
         <UploadPanel
           modelId={modelId}
           onModelChange={setModelId}
+          customModels={customModels}
+          onAddCustom={addCustom}
+          onDeleteCustom={deleteCustom}
           file={file}
           previewUrl={previewUrl}
           onFile={(next) => {

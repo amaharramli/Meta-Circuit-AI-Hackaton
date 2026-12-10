@@ -1,11 +1,16 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { AI_MODELS, type ModelId } from "@/lib/models";
+import { AI_MODELS } from "@/lib/models";
+import type { CustomModel } from "@/lib/custom-models";
+import { CustomModelForm } from "./CustomModelForm";
 
 type UploadPanelProps = {
-  modelId: ModelId;
-  onModelChange: (id: ModelId) => void;
+  modelId: string;
+  onModelChange: (id: string) => void;
+  customModels: CustomModel[];
+  onAddCustom: (model: CustomModel) => void;
+  onDeleteCustom: (id: string) => void;
   file: File | null;
   previewUrl: string | null;
   onFile: (file: File | null) => void;
@@ -16,6 +21,9 @@ type UploadPanelProps = {
 export function UploadPanel({
   modelId,
   onModelChange,
+  customModels,
+  onAddCustom,
+  onDeleteCustom,
   file,
   previewUrl,
   onFile,
@@ -25,6 +33,8 @@ export function UploadPanel({
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const selectedCustom = customModels.find((model) => model.id === modelId);
 
   async function loadSample() {
     setLoadingSample(true);
@@ -66,25 +76,64 @@ export function UploadPanel({
         </p>
       </div>
 
-      <label className="block">
-        <span className="mb-2 block text-sm font-medium text-slate-300">
+      <div>
+        <label htmlFor="model-select" className="mb-2 block text-sm font-medium text-slate-300">
           AI model
-        </span>
+        </label>
         <select
+          id="model-select"
           value={modelId}
-          onChange={(event) => onModelChange(event.target.value as ModelId)}
+          onChange={(event) => onModelChange(event.target.value)}
           className="w-full rounded-xl border border-slate-600 bg-ink px-3 py-2.5 text-sm text-slate-100 outline-none ring-amber-400/40 transition focus:border-amber-400/60 focus:ring-2"
         >
-          {AI_MODELS.map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.name} — {model.tag}
-            </option>
-          ))}
+          <optgroup label="Scheme AI">
+            {AI_MODELS.map((model) => (
+              <option key={model.id} value={model.id}>
+                {model.name} — {model.tag}
+              </option>
+            ))}
+          </optgroup>
+          {customModels.length > 0 && (
+            <optgroup label="My models">
+              {customModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
         </select>
-        <p className="mt-2 text-xs text-slate-500">
-          {AI_MODELS.find((model) => model.id === modelId)?.description}
-        </p>
-      </label>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <p className="text-slate-500">
+            {selectedCustom
+              ? `Your model · ${selectedCustom.provider === "gemini" ? "Gemini" : selectedCustom.baseUrl} · ${selectedCustom.model}`
+              : AI_MODELS.find((model) => model.id === modelId)?.description}
+          </p>
+          <div className="flex gap-3">
+            {selectedCustom && (
+              <button type="button" onClick={() => onDeleteCustom(selectedCustom.id)} className="text-line/60 hover:text-amber-300">
+                Remove
+              </button>
+            )}
+            {!adding && (
+              <button type="button" onClick={() => setAdding(true)} className="font-medium text-amber-400 hover:text-amber-300">
+                + Add your own model
+              </button>
+            )}
+          </div>
+        </div>
+        {adding && (
+          <div className="mt-3">
+            <CustomModelForm
+              onCancel={() => setAdding(false)}
+              onSave={(model) => {
+                onAddCustom(model);
+                setAdding(false);
+              }}
+            />
+          </div>
+        )}
+      </div>
 
       <div
         onDragOver={(event) => {

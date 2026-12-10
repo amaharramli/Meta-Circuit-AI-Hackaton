@@ -17,17 +17,23 @@ function imagePart(imageDataUrl?: string | null): Part[] {
   return [{ inline_data: { mime_type: match[1], data: match[2] } }];
 }
 
+/** Lets a visitor's own Gemini key/model replace ours for one request. */
+export type GeminiOverride = { apiKey: string; model: string; label: string };
+
 async function generate(options: {
   modelId: string;
   system: string;
   parts: Part[];
   json?: boolean;
+  override?: GeminiOverride;
 }) {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const apiKey = options.override?.apiKey ?? process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error("GEMINI_API_KEY is missing.");
 
   // GEMINI_MODEL lets you swap the model on Vercel without a code change.
-  const model = process.env.GEMINI_MODEL?.trim() || getModel(options.modelId).apiModel;
+  const model =
+    options.override?.model ?? (process.env.GEMINI_MODEL?.trim() || getModel(options.modelId).apiModel);
+  if (!/^[a-zA-Z0-9._-]+$/.test(model)) throw new Error("Model name has invalid characters.");
 
   const response = await fetch(`${API_BASE}/models/${model}:generateContent`, {
     method: "POST",
@@ -59,7 +65,7 @@ async function generate(options: {
   return text;
 }
 
-const DIAGNOSIS_SHAPE = `Return ONLY JSON with this shape:
+export const DIAGNOSIS_SHAPE = `Return ONLY JSON with this shape:
 {
   "summary": string,                       // 2-3 sentences, plain English
   "confidence": number,                    // 0..1
@@ -72,24 +78,41 @@ export async function requestDiagnosis(options: {
   modelId: string;
   imageName?: string;
   imageDataUrl?: string | null;
+  override?: GeminiOverride;
 }): Promise<DiagnosisResult> {
-  const system = `You are Scheme AI, a patient electronics lab assistant for students.
-Look at the breadboard / circuit photo. Be concrete about wiring, rows and rails, polarity, series vs parallel, missing resistors, floating inputs and shorts.
-Walk the flow power -> input -> output -> expected code behaviour (3-5 steps).
-Give 2-5 findings, most serious first, each with an exact fix. If the photo is not a circuit, say so in the summary and return empty arrays.
-${DIAGNOSIS_SHAPE}`;
-
+  const system = diagnosisSystemPrompt();
   const text = await generate({
     modelId: options.modelId,
     system,
     json: true,
+    override: options.override,
     parts: [
       { text: `Diagnose this circuit photo (${options.imageName ?? "circuit.jpg"}).` },
       ...imagePart(options.imageDataUrl),
     ],
   });
 
-  return normalizeDiagnosis(parseJsonObject(text), getModel(options.modelId).id);
+  return normalizeDiagnosis(
+    parseJsonObject(text),
+    options.override?.label ?? getModel(options.modelId).id,
+  );
+}
+
+export function diagnosisSystemPrompt() {
+  return `You are Scheme AI, a patient electronics lab assistant for students.
+Look at the breadboard / circuit photo. Be concrete about wiring, rows and rails, polarity, series vs parallel, missing resistors, floating inputs and shorts.
+Walk the flow power -> input -> output -> expected code behaviour (3-5 steps).
+Give 2-5 findings, most serious first, each with an exact fix. If the photo is not a circuit, say so in the summary and return empty arrays.
+${DIAGNOSIS_SHAPE}`;
+}
+
+export const CHAT_SYSTEM_PROMPT =
+  "You are Scheme AI. Answer the student's follow-up question about their own circuit. Be practical, short (under 120 words) and use simple English.";
+
+export function chatContext(diagnosis: DiagnosisResult | null) {
+  return diagnosis
+    ? `Earlier diagnosis (JSON):\n${JSON.stringify(diagnosis)}`
+    : "No diagnosis yet. If a photo is attached, look at it; otherwise ask the student to upload one.";
 }
 
 export async function requestChat(options: {
@@ -97,17 +120,14 @@ export async function requestChat(options: {
   message: string;
   diagnosis: DiagnosisResult | null;
   imageDataUrl?: string | null;
+  override?: GeminiOverride;
 }): Promise<string> {
-  const context = options.diagnosis
-    ? `Earlier diagnosis (JSON):\n${JSON.stringify(options.diagnosis)}`
-    : "No diagnosis yet. If a photo is attached, look at it; otherwise ask the student to upload one.";
-
   return generate({
     modelId: options.modelId,
-    system:
-      "You are Scheme AI. Answer the student's follow-up question about their own circuit. Be practical, short (under 120 words) and use simple English.",
+    system: CHAT_SYSTEM_PROMPT,
+    override: options.override,
     parts: [
-      { text: `${context}\n\nStudent question: ${options.message}` },
+      { text: `${chatContext(options.diagnosis)}\n\nStudent question: ${options.message}` },
       ...imagePart(options.imageDataUrl),
     ],
   });

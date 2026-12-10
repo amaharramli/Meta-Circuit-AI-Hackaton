@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { getModel } from "@/lib/models";
+import { AI_MODELS } from "@/lib/models";
 import type { ChatMessage, DiagnosisResult, Severity } from "@/lib/types";
 
 type DiagnosisPanelProps = {
@@ -43,7 +43,9 @@ export function DiagnosisPanel({
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [chat, analyzing]);
 
-  const model = diagnosis ? getModel(diagnosis.model) : null;
+  const modelName = diagnosis
+    ? (AI_MODELS.find((item) => item.id === diagnosis.model)?.name ?? diagnosis.model)
+    : null;
 
   return (
     <section className="flex min-h-[640px] flex-col rounded-2xl border border-line/20 bg-navy-2/50 shadow-[0_20px_50px_rgba(0,0,0,0.35)] lg:h-full lg:min-h-0">
@@ -83,7 +85,7 @@ export function DiagnosisPanel({
             <div className="rounded-xl border border-slate-700 bg-ink/70 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-semibold text-slate-100">
-                  {model?.name} diagnosis
+                  {modelName} diagnosis
                 </p>
                 <p className="font-mono text-xs text-amber-300">
                   Confidence {Math.round(diagnosis.confidence * 100)}%
