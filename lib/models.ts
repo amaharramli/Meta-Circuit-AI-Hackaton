@@ -1,29 +1,28 @@
-export const META_MODELS = [
+// Models shown in the lab workspace. For now every check runs on Google Gemini (vision).
+export const AI_MODELS = [
   {
-    id: "muse-spark",
-    name: "Muse Spark",
+    id: "gemini-flash",
+    name: "Gemini Flash",
     tag: "Vision + Reasoning",
-    description: "Fast multimodal diagnosis for breadboard photos and wiring errors.",
-    apiModel: "muse-spark-1.3",
+    description: "Reads the breadboard photo, traces the wiring and explains the faults.",
+    apiModel: "gemini-3.8-flash",
   },
   {
-    id: "sam-3.1",
-    name: "SAM 3.1",
-    tag: "Segmentation",
-    description: "Segment components, traces, and jumper paths from circuit images.",
-    apiModel: "sam-3.1",
-  },
-  {
-    id: "llama-4-maverick",
-    name: "Llama 4 Maverick",
-    tag: "Deep Analysis",
-    description: "Step-by-step logic traces, Kirchhoff checks, and repair tips.",
-    apiModel: "muse-spark-1.3",
+    id: "gemini-flash-lite",
+    name: "Gemini Flash-Lite",
+    tag: "Fast",
+    description: "Quicker, lighter check for simple circuits.",
+    apiModel: "gemini-3.5-flash-lite",
   },
 ] as const;
 
-export type MetaModelId = (typeof META_MODELS)[number]["id"];
+export type ModelId = (typeof AI_MODELS)[number]["id"];
+
+/** @deprecated kept for older imports */
+export const META_MODELS = AI_MODELS;
+/** @deprecated kept for older imports */
+export type MetaModelId = ModelId;
 
 export function getModel(id: string) {
-  return META_MODELS.find((model) => model.id === id) ?? META_MODELS[0];
+  return AI_MODELS.find((model) => model.id === id) ?? AI_MODELS[0];
 }

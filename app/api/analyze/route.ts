@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { hasLiveApiKey, requestChat, requestDiagnosis } from "@/lib/meta-api";
+import * as gemini from "@/lib/gemini-api";
+import * as meta from "@/lib/meta-api";
 import { mockChatReply, mockDiagnosis } from "@/lib/mock-diagnosis";
 import type { DiagnosisResult } from "@/lib/types";
 
@@ -21,8 +22,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  // Demo mode: without an API key the public demo still works with a clearly labelled sample result.
-  if (!hasLiveApiKey()) {
+  // Provider: Gemini Vision first (current choice), Meta as backup.
+  // Demo mode: with no key at all, the public demo still works with a clearly labelled sample result.
+  const provider = gemini.hasGeminiKey() ? gemini : meta.hasLiveApiKey() ? meta : null;
+  const { requestChat, requestDiagnosis } = provider ?? meta;
+
+  if (!provider) {
     if (body.message) {
       return NextResponse.json({ reply: mockChatReply(body.message, body.diagnosis ?? null) });
     }
@@ -34,7 +39,7 @@ export async function POST(request: Request) {
     }
     await new Promise((resolve) => setTimeout(resolve, 1400));
     return NextResponse.json({
-      diagnosis: mockDiagnosis(body.modelId ?? "muse-spark"),
+      diagnosis: mockDiagnosis(body.modelId ?? "gemini-flash"),
       imageName: body.imageName ?? "circuit.png",
     });
   }
@@ -42,7 +47,7 @@ export async function POST(request: Request) {
   try {
     if (body.message) {
       const reply = await requestChat({
-        modelId: body.modelId ?? "muse-spark",
+        modelId: body.modelId ?? "gemini-flash",
         message: body.message,
         diagnosis: body.diagnosis ?? null,
         imageDataUrl: body.imageDataUrl,
@@ -58,7 +63,7 @@ export async function POST(request: Request) {
     }
 
     const diagnosis = await requestDiagnosis({
-      modelId: body.modelId ?? "muse-spark",
+      modelId: body.modelId ?? "gemini-flash",
       imageName: body.imageName,
       imageDataUrl: body.imageDataUrl,
     });
@@ -69,7 +74,7 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     const message =
-      error instanceof Error ? error.message : "Meta Model API request failed.";
+      error instanceof Error ? error.message : "AI request failed.";
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }

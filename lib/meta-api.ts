@@ -121,7 +121,7 @@ function extractResponseText(payload: Record<string, unknown>) {
   return parts.join("\n").trim();
 }
 
-function parseJsonObject(text: string) {
+export function parseJsonObject(text: string) {
   const trimmed = text.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced?.[1] ?? trimmed;
@@ -139,7 +139,7 @@ function asSeverity(value: unknown, fallback: Severity): Severity {
     : fallback;
 }
 
-function normalizeDiagnosis(
+export function normalizeDiagnosis(
   raw: Record<string, unknown>,
   modelId: string,
   extras: string[] = [],
@@ -203,7 +203,7 @@ export async function requestDiagnosis(options: {
 }): Promise<DiagnosisResult> {
   const model = getModel(options.modelId);
   const samLabels =
-    model.apiModel === "sam-3.1"
+    (model.apiModel as string) === "sam-3.1"
       ? await segmentComponents(options.imageDataUrl)
       : [];
 

@@ -11,7 +11,7 @@ export const siteContent: SiteContent = {
   stats: [
     { value: "20+", label: "students tested it in the first weeks" },
     { value: "1 photo", label: "is all it needs — no install, no account" },
-    { value: "3", label: "AI vision models behind each check" },
+    { value: "Gemini", label: "vision AI reads every photo" },
     { value: "$0", label: "for students — free while in beta" },
   ],
   steps: [

@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { META_MODELS, type MetaModelId } from "@/lib/models";
+import { AI_MODELS, type ModelId } from "@/lib/models";
 
 type UploadPanelProps = {
-  modelId: MetaModelId;
-  onModelChange: (id: MetaModelId) => void;
+  modelId: ModelId;
+  onModelChange: (id: ModelId) => void;
   file: File | null;
   previewUrl: string | null;
   onFile: (file: File | null) => void;
@@ -72,17 +72,17 @@ export function UploadPanel({
         </span>
         <select
           value={modelId}
-          onChange={(event) => onModelChange(event.target.value as MetaModelId)}
+          onChange={(event) => onModelChange(event.target.value as ModelId)}
           className="w-full rounded-xl border border-slate-600 bg-ink px-3 py-2.5 text-sm text-slate-100 outline-none ring-amber-400/40 transition focus:border-amber-400/60 focus:ring-2"
         >
-          {META_MODELS.map((model) => (
+          {AI_MODELS.map((model) => (
             <option key={model.id} value={model.id}>
               {model.name} — {model.tag}
             </option>
           ))}
         </select>
         <p className="mt-2 text-xs text-slate-500">
-          {META_MODELS.find((model) => model.id === modelId)?.description}
+          {AI_MODELS.find((model) => model.id === modelId)?.description}
         </p>
       </label>
 

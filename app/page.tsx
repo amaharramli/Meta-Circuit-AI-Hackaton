@@ -328,7 +328,7 @@ export default async function Home() {
           <div className="flex items-center gap-3">
             <LogoMark className="h-7 w-7" />
             <p className="text-sm text-line/60">
-              © 2026 Scheme AI · Baku, Azerbaijan · Built with Meta models
+              © 2026 Scheme AI · Baku, Azerbaijan · Powered by Gemini Vision
             </p>
           </div>
           <div className="flex gap-5 text-sm text-line/60">

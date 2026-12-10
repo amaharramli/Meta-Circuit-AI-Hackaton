@@ -1,13 +1,13 @@
 import type { DiagnosisResult } from "./types";
-import { getModel, type MetaModelId } from "./models";
+import { getModel, type ModelId } from "./models";
 
-export function mockDiagnosis(modelId: MetaModelId | string): DiagnosisResult {
+export function mockDiagnosis(modelId: ModelId | string): DiagnosisResult {
   const model = getModel(modelId);
 
   return {
     summary:
       "The breadboard photo shows a 5 V digital loop around an ATmega / Arduino-style MCU, an LED indicator, and a tactile switch. Power rails look present, but the LED current-limiting resistor appears on the wrong rail and one jumper may be floating.",
-    confidence: model.id === "sam-3.1" ? 0.91 : 0.86,
+    confidence: 0.86,
     model: model.id,
     components: [
       "ATmega328P / Arduino Uno header",

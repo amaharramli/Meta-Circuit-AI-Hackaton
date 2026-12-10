@@ -4,11 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { DiagnosisPanel } from "@/components/tool/DiagnosisPanel";
 import { AppHeader } from "@/components/tool/AppHeader";
 import { UploadPanel } from "@/components/tool/UploadPanel";
-import type { MetaModelId } from "@/lib/models";
+import type { ModelId } from "@/lib/models";
 import type { ChatMessage, DiagnosisResult } from "@/lib/types";
 
 export default function Home() {
-  const [modelId, setModelId] = useState<MetaModelId>("muse-spark");
+  const [modelId, setModelId] = useState<ModelId>("gemini-flash");
   const [file, setFile] = useState<File | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [chatting, setChatting] = useState(false);
