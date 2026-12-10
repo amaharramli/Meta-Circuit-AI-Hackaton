@@ -24,6 +24,18 @@ export function UploadPanel({
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
+
+  async function loadSample() {
+    setLoadingSample(true);
+    try {
+      const response = await fetch("/samples/breadboard-led.jpg");
+      const blob = await response.blob();
+      onFile(new File([blob], "sample-breadboard-led.jpg", { type: "image/jpeg" }));
+    } finally {
+      setLoadingSample(false);
+    }
+  }
 
   const takeFile = useCallback(
     (next: File | null) => {
@@ -40,28 +52,28 @@ export function UploadPanel({
   );
 
   return (
-    <section className="flex flex-col gap-4 rounded-2xl border border-slate-700/80 bg-slate-900/70 p-5 shadow-[0_0_0_1px_rgba(15,23,42,0.6),0_20px_50px_rgba(0,0,0,0.35)] lg:max-h-full lg:overflow-y-auto">
+    <section className="flex flex-col gap-4 rounded-2xl border border-line/20 bg-navy-2/50 p-5 shadow-[0_20px_50px_rgba(0,0,0,0.35)] lg:max-h-full lg:overflow-y-auto">
       <div>
-        <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-cyan-400">
+        <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-amber-400">
           Capture
         </p>
         <h2 className="mt-1 text-lg font-semibold text-slate-50">
           Breadboard / circuit photo
         </h2>
         <p className="mt-1 text-sm text-slate-400">
-          Drop a photo of your wiring. The selected Meta model will inspect
+          Drop a photo of your wiring. The selected AI model will inspect
           components, logic flow, and likely faults.
         </p>
       </div>
 
       <label className="block">
         <span className="mb-2 block text-sm font-medium text-slate-300">
-          Meta model
+          AI model
         </span>
         <select
           value={modelId}
           onChange={(event) => onModelChange(event.target.value as MetaModelId)}
-          className="w-full rounded-xl border border-slate-600 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 outline-none ring-cyan-400/40 transition focus:border-cyan-400/60 focus:ring-2"
+          className="w-full rounded-xl border border-slate-600 bg-ink px-3 py-2.5 text-sm text-slate-100 outline-none ring-amber-400/40 transition focus:border-amber-400/60 focus:ring-2"
         >
           {META_MODELS.map((model) => (
             <option key={model.id} value={model.id}>
@@ -88,8 +100,8 @@ export function UploadPanel({
         onClick={() => inputRef.current?.click()}
         className={`flex min-h-64 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed px-4 py-6 text-center transition ${
           dragOver
-            ? "border-cyan-400 bg-cyan-400/10"
-            : "border-slate-600 bg-slate-950/60 hover:border-cyan-500/50 hover:bg-slate-900"
+            ? "border-amber-400 bg-amber-400/10"
+            : "border-slate-600 bg-ink/60 hover:border-amber-500/50 hover:bg-slate-900"
         }`}
       >
         <input
@@ -110,13 +122,13 @@ export function UploadPanel({
             <p className="mt-3 truncate font-mono text-xs text-slate-400">
               {file?.name}
             </p>
-            <p className="mt-1 text-xs text-cyan-300">
+            <p className="mt-1 text-xs text-amber-300">
               Click or drop another image to replace
             </p>
           </div>
         ) : (
           <>
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-cyan-400/30 bg-cyan-400/10 text-cyan-300">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full border border-amber-400/30 bg-amber-400/10 text-amber-300">
               <svg
                 viewBox="0 0 24 24"
                 className="h-6 w-6"
@@ -140,11 +152,20 @@ export function UploadPanel({
 
       <button
         type="button"
+        onClick={loadSample}
+        disabled={loadingSample || analyzing}
+        className="-mt-1 self-start text-sm text-line/70 underline decoration-amber-400/60 underline-offset-4 transition hover:text-amber-300 disabled:opacity-50"
+      >
+        {loadingSample ? "Loading sample…" : "No photo? Use our sample breadboard →"}
+      </button>
+
+      <button
+        type="button"
         disabled={!file || analyzing}
         onClick={onAnalyze}
-        className="rounded-xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+        className="rounded-xl bg-amber-400 px-4 py-3 text-sm font-semibold text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
       >
-        {analyzing ? "Running Meta diagnosis…" : "Analyze circuit"}
+        {analyzing ? "Running diagnosis…" : "Analyze circuit"}
       </button>
     </section>
   );

@@ -50,6 +50,11 @@ const diagnosisSchema = {
   },
 };
 
+export function hasLiveApiKey() {
+  const apiKey = process.env.META_API_KEY?.trim();
+  return Boolean(apiKey && apiKey !== "your_meta_api_key_here");
+}
+
 function apiConfig() {
   const apiKey = process.env.META_API_KEY?.trim();
   const baseUrl = (process.env.META_API_URL ?? DEFAULT_BASE).replace(/\/$/, "");
@@ -202,7 +207,7 @@ export async function requestDiagnosis(options: {
       ? await segmentComponents(options.imageDataUrl)
       : [];
 
-  const developer = `You are Meta Circuit AI, an electronics teaching assistant.
+  const developer = `You are Scheme AI, an electronics teaching assistant.
 Analyze student breadboard / circuit photos. Be concrete about wiring, polarity, series vs parallel, power rails, and likely student mistakes.
 Selected UI model: ${model.name} (${model.apiModel}).
 Return JSON only that matches the provided schema.`;

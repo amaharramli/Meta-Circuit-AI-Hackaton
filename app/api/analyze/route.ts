@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { requestChat, requestDiagnosis } from "@/lib/meta-api";
+import { hasLiveApiKey, requestChat, requestDiagnosis } from "@/lib/meta-api";
+import { mockChatReply, mockDiagnosis } from "@/lib/mock-diagnosis";
 import type { DiagnosisResult } from "@/lib/types";
 
 export const maxDuration = 120;
@@ -18,6 +19,24 @@ export async function POST(request: Request) {
     body = (await request.json()) as AnalyzeBody;
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+
+  // Demo mode: without an API key the public demo still works with a clearly labelled sample result.
+  if (!hasLiveApiKey()) {
+    if (body.message) {
+      return NextResponse.json({ reply: mockChatReply(body.message, body.diagnosis ?? null) });
+    }
+    if (!body.imageDataUrl) {
+      return NextResponse.json(
+        { error: "Upload a circuit photo before running analysis." },
+        { status: 400 },
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+    return NextResponse.json({
+      diagnosis: mockDiagnosis(body.modelId ?? "muse-spark"),
+      imageName: body.imageName ?? "circuit.png",
+    });
   }
 
   try {
