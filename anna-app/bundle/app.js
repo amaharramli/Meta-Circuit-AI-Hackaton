@@ -21,7 +21,7 @@ Give 2-5 findings, most serious first, each with an exact fix. If the photo is n
 ${DIAGNOSIS_SHAPE}`;
 
 const CHAT_PROMPT =
-  "You are Scheme AI. Answer the student's follow-up question about their own circuit. Be practical, short (under 120 words) and use simple English.";
+  "You are Scheme AI. Answer the student's follow-up question about their own circuit. Be practical, short (under 120 words) and use simple English. Plain text, no markdown headings or tables.";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -241,7 +241,7 @@ els.chatForm.addEventListener("submit", async (e) => {
         },
       ],
     });
-    thinking.textContent = (reply.content && reply.content.text) || "No answer.";
+    setRichText(thinking, (reply.content && reply.content.text) || "No answer.");
   } catch (err) {
     thinking.textContent = friendlyError(err);
   } finally {
@@ -251,6 +251,21 @@ els.chatForm.addEventListener("submit", async (e) => {
 });
 
 // ---------- rendering ----------
+
+// Shows **bold** as bold and drops other markdown marks. Builds DOM nodes only (no innerHTML).
+function setRichText(el, text) {
+  el.textContent = "";
+  const clean = String(text).replace(/^#{1,6}\s+/gm, "").replace(/^\s*[*-]\s+/gm, "• ");
+  clean.split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
+    if (/^\*\*[^*]+\*\*$/.test(part)) {
+      const b = document.createElement("strong");
+      b.textContent = part.slice(2, -2);
+      el.appendChild(b);
+    } else if (part) {
+      el.appendChild(document.createTextNode(part.replace(/\*/g, "")));
+    }
+  });
+}
 
 function addMsg(who, text) {
   const div = document.createElement("div");
