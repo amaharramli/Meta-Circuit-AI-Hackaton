@@ -1,0 +1,6 @@
+{
+  "name": "Scheme AI",
+  "tagline": "Upload a breadboard photo and get an AI diagnosis of your circuit.",
+  "description": "Scheme AI helps students and electronics hobbyists debug their circuits. Take a photo of your breadboard: the AI identifies the components and wiring, walks through the logic flow, finds likely mistakes such as wrong polarity, missing resistors, floating inputs or shorts, and explains in simple words how to fix them. Then ask follow-up questions about your circuit.",
+  "category": "education"
+}
