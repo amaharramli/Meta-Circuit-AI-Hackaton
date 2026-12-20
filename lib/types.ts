@@ -1,4 +1,4 @@
-import type { MetaModelId } from "./models";
+import type { ModelId } from "./models";
 
 export type Severity = "ok" | "warn" | "error";
 
@@ -19,7 +19,7 @@ export type Finding = {
 export type DiagnosisResult = {
   summary: string;
   confidence: number;
-  model: MetaModelId | string;
+  model: ModelId | string;
   components: string[];
   logicFlow: LogicStep[];
   findings: Finding[];

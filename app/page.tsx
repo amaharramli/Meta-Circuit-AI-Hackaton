@@ -192,8 +192,8 @@ export default async function Home() {
               <h2 className="mt-2 text-2xl font-semibold sm:text-3xl">Ali Maharramli, founder</h2>
               <p className="mt-3 max-w-2xl leading-relaxed text-line/75">
                 IT student at ADA University in Baku, training in AI and
-                offensive cybersecurity. Scheme AI started as a project at the
-                Meta Global AI Developer Hackathon 2026 — because I saw how
+                offensive cybersecurity. Scheme AI started as a hackathon project in
+                2026 — because I saw how
                 much time students lose hunting one bad wire.
               </p>
               <div className="mt-5 flex flex-wrap gap-4 text-sm">

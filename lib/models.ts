@@ -18,10 +18,6 @@ export const AI_MODELS = [
 
 export type ModelId = (typeof AI_MODELS)[number]["id"];
 
-/** @deprecated kept for older imports */
-export const META_MODELS = AI_MODELS;
-/** @deprecated kept for older imports */
-export type MetaModelId = ModelId;
 
 export function getModel(id: string) {
   return AI_MODELS.find((model) => model.id === id) ?? AI_MODELS[0];

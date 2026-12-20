@@ -1,5 +1,5 @@
 import { getModel } from "./models";
-import { normalizeDiagnosis, parseJsonObject } from "./meta-api";
+import { normalizeDiagnosis, parseJsonObject } from "./diagnosis-parse";
 import type { DiagnosisResult } from "./types";
 
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta";

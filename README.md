@@ -1,63 +1,46 @@
-# Meta Circuit AI
+# Scheme AI
 
-Hackathon single-page app: students upload a breadboard photo, pick a Meta model, and get diagnosis, logic flow, error tips, and follow-up chat.
+Upload a photo of a breadboard circuit and get an AI diagnosis: detected parts, a logic-flow walkthrough, likely faults with repair tips, and a follow-up chat.
+
+Live: https://schemeai-lab.vercel.app
 
 ## Stack
 
-- Next.js App Router (React)
-- Tailwind CSS
-- Server route at `app/api/analyze/route.ts`
+- Next.js App Router (React) + Tailwind CSS
+- Google Gemini (vision) for diagnosis and chat
+- "Bring your own model": visitors can add Gemini or any OpenAI-compatible vision model with their own key (stored only in their browser, never on the server)
+- Demo mode: with no `GEMINI_API_KEY`, the app returns a clearly labelled sample diagnosis
 
 ## Project structure
 
 ```
 app/
-  layout.tsx              # Dark engineering shell
-  page.tsx                # Single-page workspace
-  globals.css
+  page.tsx                # Landing page (students + sponsors)
+  app/                    # The lab workspace (upload, diagnosis, chat)
   api/analyze/route.ts    # Diagnosis + chat API
-components/
-  Header.tsx
-  UploadPanel.tsx
-  DiagnosisPanel.tsx
+components/               # UI pieces
 lib/
-  models.ts
-  types.ts
-  mock-diagnosis.ts
-.env.local                # META_API_KEY placeholder
+  gemini-api.ts           # Gemini Vision provider
+  openai-compatible.ts    # Visitor-supplied OpenAI-compatible models
+  custom-models.ts        # Bring-your-own-model presets + browser storage
+  diagnosis-parse.ts      # Parse model output into a diagnosis
+  models.ts               # Built-in model list
+  mock-diagnosis.ts       # Demo-mode sample result
 ```
 
 ## Run locally
 
-1. Install [Node.js](https://nodejs.org/) 20+ (this machine already has Node at `C:\Program Files\nodejs`).
-2. In PowerShell:
-
-```powershell
-cd C:\Users\User\Desktop\meta-circuit-assistant
-$env:PATH = "C:\Program Files\nodejs;" + $env:PATH
+```bash
 npm install
+cp .env.example .env.local   # add your GEMINI_API_KEY
 npm run dev
 ```
 
-3. Open [http://localhost:3000](http://localhost:3000).
-4. Drop a circuit photo, choose **Muse Spark** or **SAM 3.1**, then click **Analyze circuit**.
+Open http://localhost:3000, go to the lab, drop a circuit photo and click **Analyze circuit**.
 
-## API key
-
-`.env.local` is already created:
+## Environment
 
 ```
-META_API_KEY=your_meta_api_key_here
+GEMINI_API_KEY=        # required for live analysis (otherwise demo mode)
+GEMINI_MODEL=          # optional model override
 ```
-
-`app/api/analyze/route.ts` sends the uploaded image to Meta Model API (`https://api.meta.ai/v1`) with `Authorization: Bearer $META_API_KEY`. Muse Spark / Llama selections use `muse-spark-1.3` chat completions with vision + JSON diagnosis. SAM 3.1 first calls `/v1/responses` for component regions, then Muse Spark for the wiring write-up.
-
-Restart `npm run dev` after changing env vars.
-
-## Scripts
-
-| Command        | Purpose              |
-| -------------- | -------------------- |
-| `npm run dev`  | Local development    |
-| `npm run build`| Production build     |
-| `npm run start`| Serve the build      |

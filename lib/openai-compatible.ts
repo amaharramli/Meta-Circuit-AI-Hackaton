@@ -1,10 +1,10 @@
 import { CHAT_SYSTEM_PROMPT, chatContext, diagnosisSystemPrompt } from "./gemini-api";
-import { normalizeDiagnosis, parseJsonObject } from "./meta-api";
+import { normalizeDiagnosis, parseJsonObject } from "./diagnosis-parse";
 import { assertPublicHttpsUrl } from "./safe-url";
 import type { DiagnosisResult } from "./types";
 
 // Any provider that speaks the OpenAI chat/completions format
-// (OpenAI, OpenRouter, Groq, Meta Llama API, ...), used with the visitor's own key.
+// (OpenAI, OpenRouter, Groq, ...), used with the visitor's own key.
 export type OpenAICompatibleConfig = {
   baseUrl: string;
   apiKey: string;

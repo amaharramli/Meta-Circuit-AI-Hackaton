@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import * as gemini from "@/lib/gemini-api";
-import * as meta from "@/lib/meta-api";
 import * as openaiCompat from "@/lib/openai-compatible";
 import type { CustomModelRequest } from "@/lib/custom-models";
 import { mockChatReply, mockDiagnosis } from "@/lib/mock-diagnosis";
@@ -69,12 +68,9 @@ export async function POST(request: Request) {
     }
   }
 
-  // Provider: Gemini Vision first (current choice), Meta as backup.
+  // Provider: Google Gemini Vision.
   // Demo mode: with no key at all, the public demo still works with a clearly labelled sample result.
-  const provider = gemini.hasGeminiKey() ? gemini : meta.hasLiveApiKey() ? meta : null;
-  const { requestChat, requestDiagnosis } = provider ?? meta;
-
-  if (!provider) {
+  if (!gemini.hasGeminiKey()) {
     if (body.message) {
       return NextResponse.json({ reply: mockChatReply(body.message, body.diagnosis ?? null) });
     }
@@ -93,7 +89,7 @@ export async function POST(request: Request) {
 
   try {
     if (body.message) {
-      const reply = await requestChat({
+      const reply = await gemini.requestChat({
         modelId: body.modelId ?? "gemini-flash",
         message: body.message,
         diagnosis: body.diagnosis ?? null,
@@ -109,7 +105,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const diagnosis = await requestDiagnosis({
+    const diagnosis = await gemini.requestDiagnosis({
       modelId: body.modelId ?? "gemini-flash",
       imageName: body.imageName,
       imageDataUrl: body.imageDataUrl,

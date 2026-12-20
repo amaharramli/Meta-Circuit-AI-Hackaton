@@ -21,7 +21,6 @@ export const PROVIDER_PRESETS: Record<string, { label: string; provider: CustomP
   openai: { label: "OpenAI", provider: "openai", baseUrl: "https://api.openai.com/v1", modelHint: "gpt-4o-mini" },
   openrouter: { label: "OpenRouter", provider: "openai", baseUrl: "https://openrouter.ai/api/v1", modelHint: "vision model id from OpenRouter" },
   groq: { label: "Groq", provider: "openai", baseUrl: "https://api.groq.com/openai/v1", modelHint: "vision model id from Groq" },
-  meta: { label: "Meta Llama API", provider: "openai", baseUrl: "https://api.llama.com/compat/v1", modelHint: "vision model id from Meta" },
   other: { label: "Other (OpenAI-compatible)", provider: "openai", baseUrl: "https://", modelHint: "vision model id" },
 };
 
