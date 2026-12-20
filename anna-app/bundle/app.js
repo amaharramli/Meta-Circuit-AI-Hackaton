@@ -17,7 +17,7 @@ const DIAGNOSIS_SHAPE = `Return ONLY JSON with this shape:
 const DIAGNOSIS_PROMPT = `You are Scheme AI, a patient electronics lab assistant for students.
 Look at the breadboard / circuit photo. Be concrete about wiring, rows and rails, polarity, series vs parallel, missing resistors, floating inputs and shorts.
 Walk the flow power -> input -> output -> expected code behaviour (3-5 steps).
-Give 2-5 findings, most serious first, each with an exact fix. If the photo is not a circuit, say so in the summary and return empty arrays.
+Give 2-5 findings, most serious first, each with an exact fix in its "tip" field (never leave "tip" empty). If the photo is not a circuit, say so in the summary and return empty arrays.
 ${DIAGNOSIS_SHAPE}`;
 
 const CHAT_PROMPT =
@@ -136,6 +136,15 @@ function parseJsonObject(text) {
   return JSON.parse(candidate.slice(start, end + 1));
 }
 
+// Models sometimes use a different key for the same text; take the first non-empty one.
+function pickText(obj, keys) {
+  if (!obj || typeof obj !== "object") return "";
+  for (const k of keys) {
+    if (typeof obj[k] === "string" && obj[k].trim()) return obj[k].trim();
+  }
+  return "";
+}
+
 const sev = (v, fb) => (v === "ok" || v === "warn" || v === "error" ? v : fb);
 
 function normalize(raw, model) {
@@ -146,12 +155,12 @@ function normalize(raw, model) {
     components: arr(raw.components).filter((c) => typeof c === "string"),
     logicFlow: arr(raw.logicFlow).map((s, i) => ({
       title: String((s && s.title) || `Step ${i + 1}`),
-      detail: String((s && s.detail) || ""),
+      detail: pickText(s, ["detail", "description", "text", "explanation"]),
       status: sev(s && s.status, "warn"),
     })),
     findings: arr(raw.findings).map((f, i) => ({
       title: String((f && f.title) || `Finding ${i + 1}`),
-      tip: String((f && f.tip) || ""),
+      tip: pickText(f, ["tip", "fix", "detail", "description", "solution", "text"]),
       severity: sev(f && f.severity, "warn"),
     })),
     model: model || "",
@@ -285,9 +294,12 @@ function item(title, detail, status) {
   tag.className = "tag";
   tag.textContent = status === "error" ? "fault" : status === "warn" ? "check" : "ok";
   strong.appendChild(tag);
-  const span = document.createElement("span");
-  span.textContent = detail;
-  li.append(strong, span);
+  li.append(strong);
+  if (detail) {
+    const span = document.createElement("span");
+    span.textContent = detail;
+    li.append(span);
+  }
   return li;
 }
 
