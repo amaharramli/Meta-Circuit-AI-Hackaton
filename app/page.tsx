@@ -332,6 +332,8 @@ export default async function Home() {
             </p>
           </div>
           <div className="flex gap-5 text-sm text-line/60">
+            <Link href="/support" className="hover:text-signal">Support</Link>
+            <Link href="/privacy" className="hover:text-signal">Privacy</Link>
             <a href={`mailto:${c.contact.email}`} className="hover:text-signal">Email</a>
             <a href={c.contact.linkedin} target="_blank" rel="noopener noreferrer" className="hover:text-signal">LinkedIn</a>
             <a href={c.contact.github} target="_blank" rel="noopener noreferrer" className="hover:text-signal">GitHub</a>
