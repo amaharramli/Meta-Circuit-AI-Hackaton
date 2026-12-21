@@ -1,7 +1,13 @@
 {
   "schema": 4,
   "required_executas": [],
-  "tags": ["electronics", "circuits", "breadboard", "education", "arduino"],
+  "tags": [
+    "electronics",
+    "circuits",
+    "breadboard",
+    "education",
+    "arduino"
+  ],
   "system_prompt_addendum": "Scheme AI diagnoses breadboard / electronic circuit photos. When the user wants to check, debug or understand a circuit or breadboard, open the Scheme AI window with open_app_view and tell them to drop a photo of the circuit there.",
   "ui": {
     "bundle": {
@@ -14,15 +20,27 @@
         "name": "main",
         "title": "Scheme AI",
         "default": true,
-        "default_size": { "w": 980, "h": 720 },
-        "min_size": { "w": 360, "h": 480 }
+        "default_size": {
+          "w": 980,
+          "h": 720
+        },
+        "min_size": {
+          "w": 320,
+          "h": 480
+        }
       }
     ],
     "csp_overrides": {},
-    "state_merge": "last_writer_wins"
+    "state_merge": "last_writer_wins",
+    "form_factors": [
+      "desktop",
+      "mobile"
+    ]
   },
   "dev": {
-    "fixtures": ["fixtures/*.jsonl"],
+    "fixtures": [
+      "fixtures/*.jsonl"
+    ],
     "seed_storage": {},
     "user_id": 1
   }

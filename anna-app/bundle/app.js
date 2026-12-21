@@ -1,54 +1,118 @@
-// Scheme AI for Anna: breadboard photo -> circuit diagnosis.
+// Scheme AI for Anna: breadboard photo -> structured, photo-linked circuit diagnosis.
 // All AI calls go through Anna's own models (anna.llm.complete), billed to the user's Anna credits.
 const SDK_URL = "/static/anna-apps/_sdk/latest/index.js";
 
-const STORAGE_KEY = "scheme-ai:last";
-const MAX_SIDE = 1600; // downscale photos before sending (fewer tokens, same detail)
+const STORAGE_KEY = "scheme-ai:last-v2";
+const MAX_SIDE = 1600; // analysis image size
+const THUMB_SIDE = 900; // saved copy + chat image
 
-const DIAGNOSIS_SHAPE = `Return ONLY JSON with this shape:
+// ---------------------------------------------------------------- prompts
+
+const DIAGNOSIS_PROMPT = `You are Scheme AI, a careful electronics lab instructor for students.
+You receive ONE photo of a breadboard / hobby circuit. Inspect it like a lab TA and explain it.
+
+Rules:
+- Only report what the photo supports. If something is unclear, say so in "evidence" and use severity "warn".
+- Locate things on the photo with "box": [ymin, xmin, ymax, xmax], integers 0-1000 relative to the image (0,0 = top-left). Omit "box" if you cannot locate it.
+- Every issue must reference the components it involves via "componentIds" (ids from "components").
+- Order issues by seriousness (things that can damage parts or stop the circuit first).
+- "nextSteps" is a short, ordered checklist a student can follow; each step links to the issues it fixes.
+- Plain English, short sentences, no markdown.
+- If the photo is not an electronic circuit, set verdict "unknown", explain in summary, and return empty arrays.
+
+Return ONLY one JSON object with exactly this shape:
 {
-  "summary": string,
-  "confidence": number,
-  "components": string[],
-  "logicFlow": [{ "id": string, "title": string, "detail": string, "status": "ok"|"warn"|"error" }],
-  "findings":  [{ "id": string, "title": string, "tip": string, "severity": "ok"|"warn"|"error" }]
+  "circuitType": string,                // e.g. "Arduino LED + button"
+  "summary": string,                    // 1-2 sentences: what it is meant to do and its state
+  "verdict": "works" | "partly" | "fails" | "unknown",
+  "confidence": number,                 // 0-1
+  "photoQuality": { "ok": boolean, "tip": string },
+  "components": [
+    { "id": "P1", "name": string, "type": string, "role": string,
+      "status": "ok" | "warn" | "error", "note": string, "box": [ymin, xmin, ymax, xmax] }
+  ],
+  "issues": [
+    { "id": "I1", "severity": "error" | "warn", "title": string,
+      "evidence": string,               // what you see in the photo
+      "why": string,                    // what goes wrong because of it
+      "fix": string,                    // exact action, with row / pin / value when possible
+      "componentIds": ["P1"], "box": [ymin, xmin, ymax, xmax] }
+  ],
+  "reasoning": [
+    { "id": "S1", "stage": "Power" | "Input" | "Processing" | "Output" | "Ground", "title": string,
+      "detail": string, "status": "ok" | "warn" | "error", "componentIds": ["P1"], "issueIds": ["I1"] }
+  ],
+  "nextSteps": [ { "id": "N1", "action": string, "detail": string, "issueIds": ["I1"] } ]
 }`;
 
-const DIAGNOSIS_PROMPT = `You are Scheme AI, a patient electronics lab assistant for students.
-Look at the breadboard / circuit photo. Be concrete about wiring, rows and rails, polarity, series vs parallel, missing resistors, floating inputs and shorts.
-Walk the flow power -> input -> output -> expected code behaviour (3-5 steps).
-Give 2-5 findings, most serious first, each with an exact fix in its "tip" field (never leave "tip" empty). If the photo is not a circuit, say so in the summary and return empty arrays.
-${DIAGNOSIS_SHAPE}`;
-
 const CHAT_PROMPT =
-  "You are Scheme AI. Answer the student's follow-up question about their own circuit. Be practical, short (under 120 words) and use simple English. Plain text, no markdown headings or tables.";
+  "You are Scheme AI, a friendly electronics lab instructor. The student asks about their own circuit. " +
+  "Use the photo and the earlier diagnosis. Refer to issues as 'Issue 1', 'Issue 2' and parts by name. " +
+  "Answer in plain English, under 140 words, no markdown headings or tables.";
+
+// ---------------------------------------------------------------- dom
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  host: $("host-status"), drop: $("drop"), file: $("file"), preview: $("preview"), dropText: $("drop-text"),
-  sample: $("sample-btn"), analyze: $("analyze-btn"), clear: $("clear-btn"), status: $("status"),
-  empty: $("empty"), result: $("result"), summary: $("summary"), confidence: $("confidence"), model: $("model"),
-  components: $("components"), flow: $("flow"), findings: $("findings"),
-  chat: $("chat"), chatForm: $("chat-form"), chatInput: $("chat-input"),
+  host: $("host-status"),
+  drop: $("drop"), file: $("file"), cameraFile: $("camera-file"), preview: $("preview"), dropText: $("drop-text"),
+  camera: $("camera-btn"), sample: $("sample-btn"), analyze: $("analyze-btn"), clear: $("clear-btn"),
+  progress: $("progress"), progressText: $("progress-text"), status: $("status"),
+  capture: $("capture"), results: $("results"), compactThumb: $("compact-thumb"), newPhoto: $("new-photo-btn"),
+  verdict: $("verdict"), badge: $("verdict-badge"), ctype: $("circuit-type"), summary: $("summary"),
+  nFaults: $("n-faults"), nChecks: $("n-checks"), nParts: $("n-parts"), nConf: $("n-conf"), quality: $("quality"),
+  stageImg: $("stage-img"), markers: $("markers"),
+  tIssues: $("t-issues"), tParts: $("t-parts"),
+  panels: { issues: $("panel-issues"), parts: $("panel-parts"), logic: $("panel-logic"), steps: $("panel-steps") },
+  suggest: $("suggest"), chat: $("chat"), chatForm: $("chat-form"), chatInput: $("chat-input"),
 };
 
 let anna = null;
-let photo = null; // { base64, mimeType, dataUrl }
-let diagnosis = null;
-let visionHint = null; // model name hint for a vision-capable model
+let photo = null; // { base64, mimeType, dataUrl, thumbUrl, thumbBase64 }
+let diag = null; // normalized diagnosis
+let visionHint = null;
 let busy = false;
+let layer = "issues";
+let selected = null; // { kind: "issue" | "part", id }
+let chatHistory = [];
+
+// ---------------------------------------------------------------- helpers
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c != null && c !== false) node.append(c);
+  return node;
+}
 
 function setStatus(text, isError = false) {
   els.status.textContent = text;
   els.status.classList.toggle("err", isError);
 }
 
+function setStep(current, doneUpTo) {
+  document.querySelectorAll(".stepper li").forEach((li) => {
+    const n = Number(li.dataset.step);
+    li.classList.toggle("done", n <= doneUpTo);
+    li.classList.toggle("current", n === current);
+    if (n === current) li.setAttribute("aria-current", "step");
+    else li.removeAttribute("aria-current");
+  });
+}
+
 function refreshButtons() {
   els.analyze.disabled = !anna || !photo || busy;
   els.sample.disabled = busy;
+  els.camera.disabled = busy;
 }
 
-// ---------- photo handling ----------
+// ---------------------------------------------------------------- photo input
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -59,19 +123,29 @@ function loadImage(src) {
   });
 }
 
+function scaled(img, maxSide, quality) {
+  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement("canvas");
+  c.width = Math.round(img.naturalWidth * scale);
+  c.height = Math.round(img.naturalHeight * scale);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", quality);
+}
+
 async function prepare(blob) {
-  if (!/^image\/(png|jpeg|webp)$/.test(blob.type)) throw new Error("Please use a PNG, JPG or WEBP photo.");
-  if (blob.size > 15 * 1024 * 1024) throw new Error("This photo is too large (max 15 MB).");
+  if (!/^image\/(png|jpeg|webp|heic|heif)$/.test(blob.type) && blob.type !== "") {
+    throw new Error("Please use a PNG, JPG or WEBP photo.");
+  }
+  if (blob.size > 20 * 1024 * 1024) throw new Error("This photo is too large (max 20 MB).");
   const url = URL.createObjectURL(blob);
   try {
     const img = await loadImage(url);
-    const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(img.naturalWidth * scale);
-    canvas.height = Math.round(img.naturalHeight * scale);
-    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-    return { dataUrl, base64: dataUrl.split(",")[1], mimeType: "image/jpeg" };
+    const dataUrl = scaled(img, MAX_SIDE, 0.86);
+    const thumbUrl = scaled(img, THUMB_SIDE, 0.8);
+    return {
+      dataUrl, base64: dataUrl.split(",")[1], mimeType: "image/jpeg",
+      thumbUrl, thumbBase64: thumbUrl.split(",")[1],
+    };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -84,18 +158,29 @@ async function usePhoto(blob) {
     els.preview.hidden = false;
     els.dropText.hidden = true;
     els.clear.hidden = false;
-    setStatus(anna ? "Photo ready. Click “Analyze circuit”." : "Photo ready. Open Scheme AI inside Anna to analyze it.");
+    setStep(2, 1);
+    setStatus(anna ? "Photo ready. Tap “Analyze circuit”." : "Photo ready. Open Scheme AI inside Anna to analyze it.");
   } catch (e) {
     setStatus(e.message, true);
   }
   refreshButtons();
 }
 
-els.file.addEventListener("change", () => {
-  const f = els.file.files && els.file.files[0];
-  if (f) usePhoto(f);
-  els.file.value = "";
+async function dataUrlToBlob(dataUrl) {
+  return (await fetch(dataUrl)).blob();
+}
+
+els.drop.addEventListener("click", () => { if (!busy) els.file.click(); });
+els.drop.addEventListener("keydown", (e) => {
+  if ((e.key === "Enter" || e.key === " ") && !busy) { e.preventDefault(); els.file.click(); }
 });
+for (const input of [els.file, els.cameraFile]) {
+  input.addEventListener("change", () => {
+    const f = input.files && input.files[0];
+    if (f) usePhoto(f);
+    input.value = "";
+  });
+}
 ["dragenter", "dragover"].forEach((t) =>
   els.drop.addEventListener(t, (e) => { e.preventDefault(); els.drop.classList.add("over"); }),
 );
@@ -106,6 +191,7 @@ els.drop.addEventListener("drop", (e) => {
   const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
   if (f) usePhoto(f);
 });
+
 els.sample.addEventListener("click", async () => {
   try {
     const res = await fetch("./sample-breadboard.jpg");
@@ -114,17 +200,43 @@ els.sample.addEventListener("click", async () => {
     setStatus("Could not load the sample photo.", true);
   }
 });
-els.clear.addEventListener("click", () => {
+
+// Camera: native Anna camera on phones, the system camera picker as a fallback.
+const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+els.camera.hidden = !coarse;
+els.camera.addEventListener("click", async () => {
+  if (anna && anna.mobile && typeof anna.mobile.camera_capture === "function") {
+    try {
+      const shot = await anna.mobile.camera_capture({ camera: "back", quality: 0.85 });
+      if (shot && shot.data_url) { await usePhoto(await dataUrlToBlob(shot.data_url)); return; }
+    } catch (e) {
+      const code = (e && e.code) || "";
+      if (code === "cancelled") return;
+      if (code === "permission_denied_by_user") { setStatus("Camera access was denied. You can choose a photo instead.", true); return; }
+    }
+  }
+  els.cameraFile.click();
+});
+
+els.clear.addEventListener("click", resetPhoto);
+els.newPhoto.addEventListener("click", () => {
+  resetPhoto();
+  els.capture.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+function resetPhoto() {
   photo = null;
+  els.capture.classList.remove("compact");
   els.preview.hidden = true;
   els.preview.removeAttribute("src");
   els.dropText.hidden = false;
   els.clear.hidden = true;
   setStatus("");
+  setStep(1, 0);
   refreshButtons();
-});
+}
 
-// ---------- AI ----------
+// ---------------------------------------------------------------- AI
 
 function parseJsonObject(text) {
   const trimmed = String(text || "").trim();
@@ -136,33 +248,102 @@ function parseJsonObject(text) {
   return JSON.parse(candidate.slice(start, end + 1));
 }
 
-// Models sometimes use a different key for the same text; take the first non-empty one.
 function pickText(obj, keys) {
   if (!obj || typeof obj !== "object") return "";
-  for (const k of keys) {
-    if (typeof obj[k] === "string" && obj[k].trim()) return obj[k].trim();
-  }
+  for (const k of keys) if (typeof obj[k] === "string" && obj[k].trim()) return obj[k].trim();
   return "";
 }
 
-const sev = (v, fb) => (v === "ok" || v === "warn" || v === "error" ? v : fb);
+const oneOf = (v, allowed, fb) => (allowed.includes(v) ? v : fb);
+const arr = (v) => (Array.isArray(v) ? v : []);
+
+function normBox(b) {
+  if (b && !Array.isArray(b) && typeof b === "object") b = b.box_2d || b.box;
+  if (!Array.isArray(b) || b.length !== 4) return null;
+  const n = b.map(Number);
+  if (n.some((x) => !Number.isFinite(x))) return null;
+  // Accept 0-1 fractions as well as 0-1000.
+  const k = n.every((x) => x >= 0 && x <= 1) ? 1000 : 1;
+  let [y0, x0, y1, x1] = n.map((x) => Math.max(0, Math.min(1000, x * k)));
+  if (y1 < y0) [y0, y1] = [y1, y0];
+  if (x1 < x0) [x0, x1] = [x1, x0];
+  if (y1 - y0 < 4 || x1 - x0 < 4) return null;
+  return [y0, x0, y1, x1];
+}
+
+function unionBox(boxes) {
+  const b = boxes.filter(Boolean);
+  if (!b.length) return null;
+  return [
+    Math.min(...b.map((x) => x[0])), Math.min(...b.map((x) => x[1])),
+    Math.max(...b.map((x) => x[2])), Math.max(...b.map((x) => x[3])),
+  ];
+}
 
 function normalize(raw, model) {
-  const arr = (v) => (Array.isArray(v) ? v : []);
+  const parts = arr(raw.components).map((c, i) => ({
+    id: String((c && c.id) || `P${i + 1}`),
+    label: `P${i + 1}`,
+    name: pickText(c, ["name", "label"]) || `Part ${i + 1}`,
+    type: pickText(c, ["type", "kind"]),
+    role: pickText(c, ["role", "purpose", "function"]),
+    status: oneOf(c && c.status, ["ok", "warn", "error"], "ok"),
+    note: pickText(c, ["note", "detail", "description"]),
+    box: normBox(c && (c.box || c.box_2d)),
+  }));
+  const partIds = new Set(parts.map((p) => p.id));
+  const linkParts = (ids) => arr(ids).map(String).filter((id) => partIds.has(id));
+
+  const issues = arr(raw.issues || raw.findings).map((f, i) => {
+    const componentIds = linkParts(f && f.componentIds);
+    const own = normBox(f && (f.box || f.box_2d));
+    return {
+      id: String((f && f.id) || `I${i + 1}`),
+      num: i + 1,
+      severity: oneOf(f && f.severity, ["error", "warn"], "warn"),
+      title: pickText(f, ["title", "name"]) || `Issue ${i + 1}`,
+      evidence: pickText(f, ["evidence", "observation", "detail", "description"]),
+      why: pickText(f, ["why", "impact", "effect"]),
+      fix: pickText(f, ["fix", "tip", "solution", "action"]),
+      componentIds,
+      box: own || unionBox(componentIds.map((id) => parts.find((p) => p.id === id).box)),
+    };
+  });
+  const issueIds = new Set(issues.map((x) => x.id));
+  const linkIssues = (ids) => arr(ids).map(String).filter((id) => issueIds.has(id));
+
+  const reasoning = arr(raw.reasoning || raw.logicFlow).map((s, i) => ({
+    id: String((s && s.id) || `S${i + 1}`),
+    stage: pickText(s, ["stage"]) || `Step ${i + 1}`,
+    title: pickText(s, ["title"]) || `Step ${i + 1}`,
+    detail: pickText(s, ["detail", "description", "text"]),
+    status: oneOf(s && s.status, ["ok", "warn", "error"], "warn"),
+    componentIds: linkParts(s && s.componentIds),
+    issueIds: linkIssues(s && s.issueIds),
+  }));
+
+  const nextSteps = arr(raw.nextSteps).map((n, i) => ({
+    id: String((n && n.id) || `N${i + 1}`),
+    action: pickText(n, ["action", "title", "step"]) || (typeof n === "string" ? n : `Step ${i + 1}`),
+    detail: pickText(n, ["detail", "why", "description"]),
+    issueIds: linkIssues(n && n.issueIds),
+    done: false,
+  }));
+  // Fallback: a checklist straight from the fixes.
+  if (!nextSteps.length) {
+    issues.forEach((x, i) => {
+      if (x.fix) nextSteps.push({ id: `N${i + 1}`, action: x.fix, detail: "", issueIds: [x.id], done: false });
+    });
+  }
+
+  const q = raw.photoQuality && typeof raw.photoQuality === "object" ? raw.photoQuality : {};
   return {
-    summary: String(raw.summary || "No summary returned."),
+    circuitType: pickText(raw, ["circuitType", "circuit"]),
+    summary: pickText(raw, ["summary"]) || "No summary returned.",
+    verdict: oneOf(raw.verdict, ["works", "partly", "fails", "unknown"], issues.some((x) => x.severity === "error") ? "fails" : "partly"),
     confidence: Math.max(0, Math.min(1, Number(raw.confidence) || 0.7)),
-    components: arr(raw.components).filter((c) => typeof c === "string"),
-    logicFlow: arr(raw.logicFlow).map((s, i) => ({
-      title: String((s && s.title) || `Step ${i + 1}`),
-      detail: pickText(s, ["detail", "description", "text", "explanation"]),
-      status: sev(s && s.status, "warn"),
-    })),
-    findings: arr(raw.findings).map((f, i) => ({
-      title: String((f && f.title) || `Finding ${i + 1}`),
-      tip: pickText(f, ["tip", "fix", "detail", "description", "solution", "text"]),
-      severity: sev(f && f.severity, "warn"),
-    })),
+    photoQuality: { ok: q.ok !== false, tip: pickText(q, ["tip"]) },
+    components: parts, issues, reasoning, nextSteps,
     model: model || "",
   };
 }
@@ -185,141 +366,462 @@ function friendlyError(e) {
   const code = (e && (e.code || (e.data && e.data.errorCode))) || "";
   const msg = (e && e.message) || "";
   if (/quota/i.test(code) || /quota/i.test(msg)) return "You have run out of Anna AI credits for now. Please top up or try later.";
-  if (/VISION/i.test(code) || /VISION/i.test(msg)) return "The selected AI model cannot read images. Please choose a vision model in Anna.";
+  if (/VISION/i.test(code) || /VISION/i.test(msg)) return "The selected AI model cannot read images. Please choose a vision model (for example Gemini) in Anna.";
+  if (e instanceof SyntaxError) return "The AI answer was cut off or malformed. Please tap Analyze again.";
   return msg || "The AI request failed. Please try again.";
 }
 
-async function complete(req) {
+function complete(req) {
   return anna.llm.complete({
     ...req,
     modelPreferences: visionHint ? { hints: [{ name: visionHint }] } : undefined,
   });
 }
 
+const PROGRESS = [
+  [0, 8, "Reading the photo…"],
+  [2500, 30, "Finding components…"],
+  [6000, 55, "Tracing the wiring…"],
+  [10000, 75, "Checking for faults…"],
+  [15000, 88, "Writing your fix plan…"],
+];
+let progressTimers = [];
+function startProgress() {
+  els.progress.hidden = false;
+  const bar = els.progress.querySelector(".bar span");
+  progressTimers = PROGRESS.map(([t, pct, text]) =>
+    setTimeout(() => { bar.style.width = pct + "%"; els.progressText.textContent = text; }, t),
+  );
+}
+function stopProgress() {
+  progressTimers.forEach(clearTimeout);
+  els.progress.querySelector(".bar span").style.width = "100%";
+  setTimeout(() => { els.progress.hidden = true; els.progress.querySelector(".bar span").style.width = "8%"; }, 400);
+}
+
 els.analyze.addEventListener("click", async () => {
   if (!anna || !photo || busy) return;
   busy = true;
   refreshButtons();
-  setStatus("Analyzing your circuit…");
+  setStatus("");
+  startProgress();
   try {
     if (!visionHint) await pickVisionModel();
     const reply = await complete({
       systemPrompt: DIAGNOSIS_PROMPT,
       temperature: 0.2,
-      maxTokens: 3000,
+      maxTokens: 7000,
       messages: [
         {
           role: "user",
           content: [
-            { type: "text", text: "Diagnose this circuit photo." },
+            { type: "text", text: "Diagnose this circuit photo. Return the JSON object only." },
             { type: "image", data: photo.base64, mimeType: photo.mimeType },
           ],
         },
       ],
     });
-    diagnosis = normalize(parseJsonObject(reply.content && reply.content.text), reply.model);
+    diag = normalize(parseJsonObject(reply.content && reply.content.text), reply.model);
+    diag.photo = photo.thumbUrl;
+    chatHistory = [];
     els.chat.textContent = "";
-    render();
-    setStatus("Done. Ask a follow-up question on the right.");
-    try { await anna.storage.set({ key: STORAGE_KEY, value: diagnosis }); } catch { /* optional */ }
+    selected = null;
+    layer = "issues";
+    renderAll();
+    setStep(3, 2);
+    setStatus("Done — your diagnosis is below.");
+    els.results.scrollIntoView({ behavior: "smooth", block: "start" });
+    save();
   } catch (e) {
     setStatus(friendlyError(e), true);
   } finally {
+    stopProgress();
     busy = false;
     refreshButtons();
   }
 });
 
-els.chatForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = els.chatInput.value.trim();
-  if (!q || !anna || !diagnosis || busy) return;
-  els.chatInput.value = "";
+// ---------------------------------------------------------------- rendering
+
+const SEV_LABEL = { error: "Fault", warn: "Check", ok: "OK" };
+const VERDICT = {
+  fails: ["Will not work yet", "v-fails"],
+  partly: ["Works with issues", "v-partly"],
+  works: ["Looks correct", "v-works"],
+  unknown: ["Could not check", ""],
+};
+
+const partById = (id) => diag.components.find((p) => p.id === id);
+const issueById = (id) => diag.issues.find((x) => x.id === id);
+
+function partChip(id) {
+  const p = partById(id);
+  if (!p) return null;
+  return el("button", {
+    type: "button", class: "chip", text: `${p.label} ${p.name}`,
+    onclick: (e) => { e.stopPropagation(); select("part", id, { reveal: "photo" }); },
+  });
+}
+function issueChip(id) {
+  const x = issueById(id);
+  if (!x) return null;
+  return el("button", {
+    type: "button", class: "chip issue", text: `Issue ${x.num}`,
+    onclick: (e) => { e.stopPropagation(); select("issue", id, { reveal: "card" }); },
+  });
+}
+
+function renderAll() {
+  if (!diag) return;
+  els.results.hidden = false;
+  els.capture.classList.add("compact");
+  els.compactThumb.src = diag.photo || (photo && photo.dataUrl) || "";
+
+  // verdict
+  const [vText, vClass] = VERDICT[diag.verdict] || VERDICT.unknown;
+  els.verdict.className = `card verdict ${vClass}`;
+  els.badge.textContent = vText;
+  els.ctype.textContent = diag.circuitType;
+  els.summary.textContent = diag.summary;
+  els.nFaults.textContent = diag.issues.filter((x) => x.severity === "error").length;
+  els.nChecks.textContent = diag.issues.filter((x) => x.severity === "warn").length;
+  els.nParts.textContent = diag.components.length;
+  els.nConf.textContent = `${Math.round(diag.confidence * 100)}%`;
+  els.quality.hidden = diag.photoQuality.ok || !diag.photoQuality.tip;
+  els.quality.textContent = diag.photoQuality.tip ? `Photo tip: ${diag.photoQuality.tip}` : "";
+  els.tIssues.textContent = diag.issues.length;
+  els.tParts.textContent = diag.components.length;
+
+  // photo
+  els.stageImg.src = diag.photo || (photo && photo.dataUrl) || "";
+  document.querySelectorAll(".seg button").forEach((b) => {
+    const on = b.dataset.layer === layer;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
+
+  renderIssues();
+  renderParts();
+  renderLogic();
+  renderSteps();
+  renderMarkers();
+  renderSuggestions();
+}
+
+function renderIssues() {
+  const p = els.panels.issues;
+  p.replaceChildren();
+  if (!diag.issues.length) {
+    p.append(el("p", { class: "empty-note", text: diag.verdict === "unknown" ? "No circuit could be checked in this photo." : "No wiring problems found. Nice work!" }));
+    return;
+  }
+  for (const x of diag.issues) {
+    const card = el("div", {
+      class: `item s-${x.severity}`, role: "button", tabindex: "0", "data-kind": "issue", "data-id": x.id,
+      "aria-label": `Issue ${x.num}: ${x.title}`,
+      onclick: () => select("issue", x.id, { reveal: "photo" }),
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select("issue", x.id, { reveal: "photo" }); } },
+    },
+      el("div", { class: "item-head" },
+        el("span", { class: "no", text: String(x.num) }),
+        el("div", {},
+          el("div", { class: "item-title" }, x.title, el("span", { class: "sev", text: SEV_LABEL[x.severity] })),
+          x.componentIds.length ? el("div", { class: "chips" }, x.componentIds.map(partChip)) : null,
+        ),
+      ),
+      el("dl", {},
+        x.evidence ? [el("dt", { text: "What we see" }), el("dd", { text: x.evidence })] : null,
+        x.why ? [el("dt", { text: "Why it matters" }), el("dd", { text: x.why })] : null,
+        x.fix ? [el("dt", { text: "How to fix" }), el("dd", { class: "fix", text: x.fix })] : null,
+      ),
+    );
+    p.append(card);
+  }
+}
+
+function renderParts() {
+  const p = els.panels.parts;
+  p.replaceChildren();
+  if (!diag.components.length) {
+    p.append(el("p", { class: "empty-note", text: "No components were recognised." }));
+    return;
+  }
+  for (const c of diag.components) {
+    const related = diag.issues.filter((x) => x.componentIds.includes(c.id)).map((x) => x.id);
+    const cls = c.status === "ok" ? "s-part" : `s-${c.status}`;
+    p.append(el("div", {
+      class: `item ${cls}`, role: "button", tabindex: "0", "data-kind": "part", "data-id": c.id,
+      "aria-label": `${c.label}: ${c.name}`,
+      onclick: () => select("part", c.id, { reveal: "photo" }),
+      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select("part", c.id, { reveal: "photo" }); } },
+    },
+      el("div", { class: "item-head" },
+        el("span", { class: "no", text: c.label }),
+        el("div", {},
+          el("div", { class: "item-title" }, c.name, el("span", { class: "sev", text: c.status === "ok" ? "OK" : SEV_LABEL[c.status] })),
+          c.role || c.type ? el("div", { class: "sub-note", text: [c.type, c.role].filter(Boolean).join(" · ") }) : null,
+          c.note ? el("div", { class: "sub-note", text: c.note }) : null,
+          related.length ? el("div", { class: "chips" }, related.map(issueChip)) : null,
+          !c.box ? el("div", { class: "sub-note", text: "Not marked on the photo." }) : null,
+        ),
+      ),
+    ));
+  }
+}
+
+function renderLogic() {
+  const p = els.panels.logic;
+  p.replaceChildren();
+  if (!diag.reasoning.length) {
+    p.append(el("p", { class: "empty-note", text: "No reasoning steps returned." }));
+    return;
+  }
+  p.append(el("p", { class: "empty-note", text: "How Scheme AI followed the signal through your circuit:" }));
+  const ol = el("ol", { class: "timeline" });
+  for (const s of diag.reasoning) {
+    ol.append(el("li", { class: `s-${s.status}` },
+      el("span", { class: "dot", "aria-hidden": "true" }),
+      el("div", { class: "stage-lbl", text: `${s.stage} · ${SEV_LABEL[s.status]}` }),
+      el("div", { class: "item-title", text: s.title }),
+      s.detail ? el("div", { class: "sub-note", text: s.detail }) : null,
+      s.componentIds.length || s.issueIds.length
+        ? el("div", { class: "chips" }, s.componentIds.map(partChip), s.issueIds.map(issueChip))
+        : null,
+    ));
+  }
+  p.append(ol);
+}
+
+function renderSteps() {
+  const p = els.panels.steps;
+  p.replaceChildren();
+  const total = diag.nextSteps.length;
+  const done = diag.nextSteps.filter((n) => n.done).length;
+  if (total) {
+    const bar = el("div", { class: "steps-bar" }, el("span"));
+    bar.firstChild.style.width = `${Math.round((done / total) * 100)}%`;
+    p.append(el("div", { class: "steps-head" }, bar, el("span", { class: "steps-count", text: `${done}/${total} done` })));
+  }
+  diag.nextSteps.forEach((n, i) => {
+    const cbId = `step-${i}`;
+    const cb = el("input", { type: "checkbox", id: cbId });
+    cb.checked = n.done;
+    cb.addEventListener("change", () => {
+      n.done = cb.checked;
+      renderSteps();
+      const all = diag.nextSteps.every((s) => s.done);
+      setStep(4, all ? 4 : 3);
+      save();
+    });
+    p.append(el("div", { class: `todo${n.done ? " done" : ""}` },
+      cb,
+      el("label", { for: cbId },
+        el("span", { class: "act", text: `${i + 1}. ${n.action}` }),
+        n.detail ? el("span", { class: "sub-note", text: n.detail }) : null,
+        n.issueIds.length ? el("span", { class: "chips" }, n.issueIds.map(issueChip)) : null,
+      ),
+    ));
+  });
+  p.append(el("div", { class: "recheck" },
+    el("p", { text: "Fixed something? Take a new photo of the same circuit and analyze again to confirm." }),
+    el("button", {
+      type: "button", class: "secondary", text: "Check again with a new photo",
+      onclick: () => { resetPhoto(); els.capture.scrollIntoView({ behavior: "smooth", block: "start" }); },
+    }),
+  ));
+}
+
+function markerList() {
+  const out = [];
+  const showIssues = layer === "issues" || layer === "all";
+  const showParts = layer === "parts" || layer === "all";
+  for (const c of diag.components) {
+    if (!c.box) continue;
+    const isSel = selected && selected.kind === "part" && selected.id === c.id;
+    const linkedSel = selected && selected.kind === "issue" && (issueById(selected.id) || {}).componentIds?.includes(c.id);
+    if (showParts || isSel || linkedSel) out.push({ kind: "part", id: c.id, box: c.box, tag: c.label, cls: "part", name: c.name });
+  }
+  for (const x of diag.issues) {
+    if (!x.box) continue;
+    const isSel = selected && selected.kind === "issue" && selected.id === x.id;
+    if (showIssues || isSel) out.push({ kind: "issue", id: x.id, box: x.box, tag: String(x.num), cls: x.severity === "warn" ? "warn" : "", name: x.title });
+  }
+  return out;
+}
+
+function renderMarkers() {
+  els.markers.replaceChildren();
+  for (const m of markerList()) {
+    const [y0, x0, y1, x1] = m.box;
+    const b = el("button", {
+      type: "button", class: `mk ${m.cls}`, "data-kind": m.kind, "data-id": m.id,
+      "aria-label": `${m.kind === "issue" ? "Issue " + m.tag : m.tag}: ${m.name}`,
+      onclick: () => select(m.kind, m.id, { reveal: "card" }),
+    }, el("span", { class: "tag", text: m.tag }));
+    b.style.top = `${y0 / 10}%`;
+    b.style.left = `${x0 / 10}%`;
+    b.style.width = `${(x1 - x0) / 10}%`;
+    b.style.height = `${(y1 - y0) / 10}%`;
+    els.markers.append(b);
+  }
+  applySelection();
+}
+
+function applySelection() {
+  const linkedParts = new Set();
+  if (selected && selected.kind === "issue") (issueById(selected.id) || { componentIds: [] }).componentIds.forEach((id) => linkedParts.add(id));
+  const isActive = (kind, id) =>
+    selected && ((kind === selected.kind && id === selected.id) || (kind === "part" && linkedParts.has(id)));
+  els.markers.querySelectorAll(".mk").forEach((m) => m.classList.toggle("active", !!isActive(m.dataset.kind, m.dataset.id)));
+  els.markers.classList.toggle("dim", !!selected);
+  document.querySelectorAll(".item[data-kind]").forEach((c) =>
+    c.classList.toggle("active", !!(selected && c.dataset.kind === selected.kind && c.dataset.id === selected.id)),
+  );
+}
+
+function select(kind, id, { reveal } = {}) {
+  selected = selected && selected.kind === kind && selected.id === id ? null : { kind, id };
+  renderMarkers();
+  if (!selected) return;
+  if (reveal === "card") {
+    showTab(kind === "issue" ? "issues" : "parts");
+    const card = document.querySelector(`.item[data-kind="${kind}"][data-id="${CSS.escape(id)}"]`);
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  } else if (reveal === "photo") {
+    const r = els.stageImg.getBoundingClientRect();
+    if (r.bottom < 0 || r.top > window.innerHeight) els.stageImg.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
+// layers
+document.querySelectorAll(".seg button").forEach((b) =>
+  b.addEventListener("click", () => {
+    layer = b.dataset.layer;
+    document.querySelectorAll(".seg button").forEach((x) => {
+      x.classList.toggle("on", x === b);
+      x.setAttribute("aria-pressed", String(x === b));
+    });
+    renderMarkers();
+  }),
+);
+
+// tabs
+const TABS = ["issues", "parts", "logic", "steps"];
+function showTab(name) {
+  for (const t of TABS) {
+    const on = t === name;
+    $(`tab-${t}`).setAttribute("aria-selected", String(on));
+    $(`tab-${t}`).tabIndex = on ? 0 : -1;
+    els.panels[t].hidden = !on;
+  }
+  if (name === "steps" && diag) setStep(4, diag.nextSteps.length && diag.nextSteps.every((s) => s.done) ? 4 : 3);
+}
+TABS.forEach((t, i) => {
+  const tab = $(`tab-${t}`);
+  tab.addEventListener("click", () => showTab(t));
+  tab.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const next = TABS[(i + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length];
+    showTab(next);
+    $(`tab-${next}`).focus();
+  });
+});
+
+// ---------------------------------------------------------------- chat
+
+function setRichText(node, text) {
+  node.textContent = "";
+  const clean = String(text).replace(/^#{1,6}\s+/gm, "").replace(/^\s*[*-]\s+/gm, "• ");
+  clean.split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
+    if (/^\*\*[^*]+\*\*$/.test(part)) node.append(el("strong", { text: part.slice(2, -2) }));
+    else if (part) node.append(document.createTextNode(part.replace(/\*/g, "")));
+  });
+}
+
+function addMsg(who, text) {
+  const div = el("div", { class: `msg ${who}` });
+  if (who === "ai") setRichText(div, text);
+  else div.textContent = text;
+  els.chat.append(div);
+  els.chat.scrollTop = els.chat.scrollHeight;
+  return div;
+}
+
+function renderSuggestions() {
+  els.suggest.replaceChildren();
+  const qs = [];
+  if (diag.issues.length) {
+    qs.push("Which fix should I do first, and why?");
+    qs.push(`Explain issue 1 like I'm a beginner`);
+  }
+  qs.push("What should the circuit do once it's fixed?");
+  for (const q of qs) els.suggest.append(el("button", { type: "button", text: q, onclick: () => ask(q) }));
+}
+
+function compactDiagnosis() {
+  const strip = ({ box, ...rest }) => rest;
+  return JSON.stringify({
+    circuitType: diag.circuitType, summary: diag.summary, verdict: diag.verdict,
+    components: diag.components.map(({ box, label, ...r }) => ({ ...r, label })),
+    issues: diag.issues.map(strip), reasoning: diag.reasoning, nextSteps: diag.nextSteps.map(({ done, ...r }) => r),
+  });
+}
+
+async function ask(q) {
+  if (!q || !anna || !diag || busy) return;
   addMsg("user", q);
   busy = true;
   refreshButtons();
   const thinking = addMsg("ai", "…");
   try {
-    const reply = await complete({
-      systemPrompt: CHAT_PROMPT,
-      maxTokens: 600,
-      messages: [
-        {
-          role: "user",
-          content: { type: "text", text: `Earlier diagnosis (JSON):\n${JSON.stringify(diagnosis)}\n\nStudent question: ${q}` },
-        },
-      ],
-    });
-    setRichText(thinking, (reply.content && reply.content.text) || "No answer.");
+    const content = [{ type: "text", text: `Diagnosis (JSON): ${compactDiagnosis()}\n\nStudent question: ${q}` }];
+    const img = photo ? photo.thumbBase64 : diag.photo ? diag.photo.split(",")[1] : null;
+    if (img) content.push({ type: "image", data: img, mimeType: "image/jpeg" });
+    const messages = [...chatHistory.slice(-6), { role: "user", content }];
+    const reply = await complete({ systemPrompt: CHAT_PROMPT, maxTokens: 700, temperature: 0.3, messages });
+    const answer = (reply.content && reply.content.text) || "No answer.";
+    setRichText(thinking, answer);
+    chatHistory.push({ role: "user", content: { type: "text", text: q } }, { role: "assistant", content: { type: "text", text: answer } });
   } catch (err) {
     thinking.textContent = friendlyError(err);
   } finally {
     busy = false;
     refreshButtons();
   }
+}
+
+els.chatForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = els.chatInput.value.trim();
+  els.chatInput.value = "";
+  ask(q);
 });
 
-// ---------- rendering ----------
+// ---------------------------------------------------------------- storage
 
-// Shows **bold** as bold and drops other markdown marks. Builds DOM nodes only (no innerHTML).
-function setRichText(el, text) {
-  el.textContent = "";
-  const clean = String(text).replace(/^#{1,6}\s+/gm, "").replace(/^\s*[*-]\s+/gm, "• ");
-  clean.split(/(\*\*[^*]+\*\*)/g).forEach((part) => {
-    if (/^\*\*[^*]+\*\*$/.test(part)) {
-      const b = document.createElement("strong");
-      b.textContent = part.slice(2, -2);
-      el.appendChild(b);
-    } else if (part) {
-      el.appendChild(document.createTextNode(part.replace(/\*/g, "")));
+async function save() {
+  if (!anna || !diag) return;
+  try { await anna.storage.set({ key: STORAGE_KEY, value: diag }); } catch { /* optional */ }
+}
+
+async function restore() {
+  try {
+    const saved = await anna.storage.get({ key: STORAGE_KEY });
+    const value = saved && typeof saved === "object" && "value" in saved ? saved.value : saved;
+    if (value && value.summary && Array.isArray(value.issues)) {
+      diag = value;
+      renderAll();
+      const allDone = diag.nextSteps.length && diag.nextSteps.every((s) => s.done);
+      setStep(allDone ? 4 : 3, allDone ? 4 : 2);
+      setStatus("Showing your last diagnosis. Add a new photo to check another circuit.");
     }
-  });
+  } catch { /* nothing saved yet */ }
 }
 
-function addMsg(who, text) {
-  const div = document.createElement("div");
-  div.className = `msg ${who}`;
-  div.textContent = text;
-  els.chat.appendChild(div);
-  els.chat.scrollTop = els.chat.scrollHeight;
-  return div;
-}
-
-function item(title, detail, status) {
-  const li = document.createElement("li");
-  li.className = `s-${status}`;
-  const strong = document.createElement("strong");
-  strong.textContent = title;
-  const tag = document.createElement("span");
-  tag.className = "tag";
-  tag.textContent = status === "error" ? "fault" : status === "warn" ? "check" : "ok";
-  strong.appendChild(tag);
-  li.append(strong);
-  if (detail) {
-    const span = document.createElement("span");
-    span.textContent = detail;
-    li.append(span);
-  }
-  return li;
-}
-
-function render() {
-  if (!diagnosis) return;
-  els.empty.hidden = true;
-  els.result.hidden = false;
-  els.summary.textContent = diagnosis.summary;
-  els.confidence.textContent = `Confidence ${Math.round(diagnosis.confidence * 100)}%`;
-  els.model.textContent = diagnosis.model ? `Model: ${diagnosis.model}` : "";
-  els.components.replaceChildren(
-    ...diagnosis.components.map((c) => Object.assign(document.createElement("li"), { textContent: c })),
-  );
-  els.flow.replaceChildren(...diagnosis.logicFlow.map((s) => item(s.title, s.detail, s.status)));
-  els.findings.replaceChildren(...diagnosis.findings.map((f) => item(f.title, f.tip, f.severity)));
-}
-
-// ---------- start ----------
+// ---------------------------------------------------------------- start
 
 async function main() {
+  setStep(1, 0);
   try {
     const { AnnaAppRuntime } = await import(SDK_URL);
     anna = await AnnaAppRuntime.connect();
@@ -333,15 +835,7 @@ async function main() {
   els.host.textContent = "Anna AI ready";
   els.host.classList.add("ok");
   try { await anna.window.set_title({ title: "Scheme AI" }); } catch { /* optional */ }
-  try {
-    const saved = await anna.storage.get({ key: STORAGE_KEY });
-    const value = saved && typeof saved === "object" && "value" in saved ? saved.value : saved;
-    if (value && value.summary) {
-      diagnosis = value;
-      render();
-      setStatus("Showing your last diagnosis. Add a new photo to check another circuit.");
-    }
-  } catch { /* nothing saved yet */ }
+  await restore();
   refreshButtons();
   pickVisionModel();
 }

@@ -2,7 +2,6 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Scheme AI</title>
     <link rel="stylesheet" href="./style.css" />
     <script src="./app.js" type="module"></script>
@@ -10,70 +9,143 @@
   <body>
     <header class="top">
       <div class="brand">
-        <span class="logo" aria-hidden="true">⌁</span>
+        <span class="logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" width="22" height="22"><path d="M5 18h5l2-5 3 10 3-10 2 5h3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/><circle cx="28.5" cy="18" r="3" fill="#fbbf24"/></svg>
+        </span>
         <div>
           <h1>Scheme AI</h1>
-          <p class="sub">Breadboard photo → circuit diagnosis</p>
+          <p class="sub">Breadboard photo → fault → fix</p>
         </div>
       </div>
       <span id="host-status" class="pill">Connecting…</span>
     </header>
 
-    <main class="grid">
-      <section class="panel" aria-labelledby="capture-title">
-        <p class="eyebrow">Capture</p>
-        <h2 id="capture-title">Circuit photo</h2>
-        <p class="muted">Drop a clear photo of your breadboard. The AI checks parts, wiring, polarity and likely faults.</p>
+    <!-- Process: where the user is -->
+    <nav class="stepper" aria-label="Progress">
+      <ol>
+        <li data-step="1" class="current"><span class="num">1</span><span class="lbl">Photo</span></li>
+        <li data-step="2"><span class="num">2</span><span class="lbl">Analyze</span></li>
+        <li data-step="3"><span class="num">3</span><span class="lbl">Review</span></li>
+        <li data-step="4"><span class="num">4</span><span class="lbl">Fix</span></li>
+      </ol>
+    </nav>
 
-        <label id="drop" class="drop" for="file">
-          <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
-          <img id="preview" alt="Your circuit photo" hidden />
-          <span id="drop-text">
-            <strong>Drag and drop a circuit photo</strong><br />
-            or click to choose · PNG, JPG, WEBP
-          </span>
-        </label>
-
-        <div class="row">
-          <button id="sample-btn" type="button" class="ghost">No photo? Use our sample breadboard</button>
+    <main>
+      <!-- STEP 1-2: capture -->
+      <section id="capture" class="card capture" aria-labelledby="capture-title">
+        <div class="capture-compact">
+          <img id="compact-thumb" alt="" />
+          <div class="cc-text">
+            <p class="eyebrow">Steps 1–2 done</p>
+            <strong>Photo analyzed</strong>
+          </div>
+          <button id="new-photo-btn" type="button" class="secondary">New photo</button>
         </div>
-        <div class="row">
-          <button id="analyze-btn" type="button" class="primary" disabled>Analyze circuit</button>
-          <button id="clear-btn" type="button" class="ghost" hidden>New photo</button>
-        </div>
-        <p id="status" class="status" role="status" aria-live="polite"></p>
-      </section>
+        <div class="capture-grid">
+          <div>
+            <p class="eyebrow">Step 1 · Photo</p>
+            <h2 id="capture-title">Add a photo of your breadboard</h2>
+            <p class="muted">Shoot from straight above, in good light, with every wire end visible. One circuit per photo.</p>
 
-      <section class="panel" aria-labelledby="result-title">
-        <p class="eyebrow">Assistant</p>
-        <h2 id="result-title">AI diagnosis &amp; chat</h2>
+            <div id="drop" class="drop" tabindex="0" role="button" aria-label="Choose a circuit photo">
+              <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+              <input id="camera-file" type="file" accept="image/*" capture="environment" hidden />
+              <img id="preview" alt="Your circuit photo" hidden />
+              <div id="drop-text" class="drop-text">
+                <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3v13H4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="13" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+                <strong>Drop a photo here or tap to choose</strong>
+                <span>PNG, JPG or WEBP</span>
+              </div>
+            </div>
 
-        <div id="empty" class="empty">
-          <p><strong>Waiting for a circuit photo</strong></p>
-          <p class="muted">After analysis you will see the detected parts, a logic walkthrough and repair tips you can ask about.</p>
-        </div>
-
-        <div id="result" hidden>
-          <div class="summary">
-            <p id="summary"></p>
-            <p class="meta"><span id="confidence"></span><span id="model"></span></p>
+            <div class="row">
+              <button id="camera-btn" type="button" class="secondary">Take photo</button>
+              <button id="sample-btn" type="button" class="secondary">Try a sample circuit</button>
+            </div>
           </div>
 
-          <h3>Components</h3>
-          <ul id="components" class="chips"></ul>
+          <div class="analyze-col">
+            <p class="eyebrow">Step 2 · Analyze</p>
+            <h2>What Scheme AI checks</h2>
+            <ul class="checks">
+              <li><b>Parts</b> — every component it can see, marked on the photo</li>
+              <li><b>Wiring</b> — rails, polarity, shorts, missing resistors, floating pins</li>
+              <li><b>Reasoning</b> — power → input → processing → output, step by step</li>
+              <li><b>Next steps</b> — a fix checklist, most serious first</li>
+            </ul>
+            <button id="analyze-btn" type="button" class="primary big" disabled>Analyze circuit</button>
+            <button id="clear-btn" type="button" class="link" hidden>Use a different photo</button>
+            <div id="progress" class="progress" hidden aria-live="polite">
+              <div class="bar"><span></span></div>
+              <p id="progress-text">Reading the photo…</p>
+            </div>
+            <p id="status" class="status" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </section>
 
-          <h3>Logic flow</h3>
-          <ol id="flow" class="steps"></ol>
+      <!-- STEP 3-4: results -->
+      <section id="results" aria-label="Diagnosis" hidden>
+        <div id="verdict" class="card verdict">
+          <div class="verdict-head">
+            <span id="verdict-badge" class="badge">—</span>
+            <span id="circuit-type" class="ctype"></span>
+          </div>
+          <p id="summary" class="summary"></p>
+          <div class="stats">
+            <div class="stat s-error"><b id="n-faults">0</b><span>Faults</span></div>
+            <div class="stat s-warn"><b id="n-checks">0</b><span>Checks</span></div>
+            <div class="stat"><b id="n-parts">0</b><span>Parts found</span></div>
+            <div class="stat"><b id="n-conf">—</b><span>Confidence</span></div>
+          </div>
+          <p id="quality" class="quality" hidden></p>
+        </div>
 
-          <h3>Findings &amp; fixes</h3>
-          <ul id="findings" class="findings"></ul>
+        <div class="split">
+          <!-- Annotated photo -->
+          <div class="card photo-card">
+            <div class="photo-head">
+              <h3>Your circuit</h3>
+              <div class="seg" role="group" aria-label="Markers on photo">
+                <button type="button" data-layer="issues" class="on" aria-pressed="true">Issues</button>
+                <button type="button" data-layer="parts" aria-pressed="false">Parts</button>
+                <button type="button" data-layer="all" aria-pressed="false">All</button>
+              </div>
+            </div>
+            <div id="stage" class="stage">
+              <img id="stage-img" alt="Analyzed circuit photo with markers" />
+              <div id="markers" class="markers"></div>
+            </div>
+            <p class="hint">Tap a marker or a card to connect them. Marker positions are approximate.</p>
+          </div>
 
-          <h3>Ask about your circuit</h3>
-          <div id="chat" class="chat"></div>
+          <!-- Structured findings -->
+          <div class="card findings-card">
+            <div class="tabs" role="tablist" aria-label="Diagnosis sections">
+              <button role="tab" id="tab-issues" aria-controls="panel-issues" aria-selected="true">Issues <em id="t-issues">0</em></button>
+              <button role="tab" id="tab-parts" aria-controls="panel-parts" aria-selected="false">Parts <em id="t-parts">0</em></button>
+              <button role="tab" id="tab-logic" aria-controls="panel-logic" aria-selected="false">Logic</button>
+              <button role="tab" id="tab-steps" aria-controls="panel-steps" aria-selected="false"><span class="long">Next steps</span><span class="short">Steps</span></button>
+            </div>
+
+            <div id="panel-issues" role="tabpanel" aria-labelledby="tab-issues" class="panel"></div>
+            <div id="panel-parts" role="tabpanel" aria-labelledby="tab-parts" class="panel" hidden></div>
+            <div id="panel-logic" role="tabpanel" aria-labelledby="tab-logic" class="panel" hidden></div>
+            <div id="panel-steps" role="tabpanel" aria-labelledby="tab-steps" class="panel" hidden></div>
+          </div>
+        </div>
+
+        <!-- Chat -->
+        <div class="card chat-card">
+          <h3>Ask about this circuit</h3>
+          <div id="suggest" class="suggest"></div>
+          <div id="chat" class="chat" aria-live="polite"></div>
           <form id="chat-form" class="chat-form">
+            <label for="chat-input" class="sr">Your question</label>
             <input id="chat-input" type="text" maxlength="500" placeholder="e.g. Why is my LED not turning on?" autocomplete="off" />
             <button type="submit" class="primary">Send</button>
           </form>
+          <p class="disclaimer">AI can make mistakes. Always double-check wiring before you power the circuit.</p>
         </div>
       </section>
     </main>
