@@ -16,7 +16,9 @@ Rules:
 - Locate things on the photo with "box": [ymin, xmin, ymax, xmax], integers 0-1000 relative to the image (0,0 = top-left). Omit "box" if you cannot locate it.
 - Every issue must reference the components it involves via "componentIds" (ids from "components").
 - Order issues by seriousness (things that can damage parts or stop the circuit first).
-- "nextSteps" is a short, ordered checklist a student can follow; each step links to the issues it fixes.
+- "reasoning" must trace the circuit in 4-6 steps covering Power, Ground, Input, Processing and Output (skip a stage only if the circuit has none), each with a concrete observation.
+- List every distinct component you can see (chips, LEDs, resistors, buttons, sensors, modules, power leads); do not list each jumper wire separately.
+- "nextSteps" is a short, ordered checklist a student can follow; each step links to the issues it fixes. End with a test step (what the student should see when it works).
 - Plain English, short sentences, no markdown.
 - If the photo is not an electronic circuit, set verdict "unknown", explain in summary, and return empty arrays.
 
@@ -410,7 +412,8 @@ els.analyze.addEventListener("click", async () => {
     const reply = await complete({
       systemPrompt: DIAGNOSIS_PROMPT,
       temperature: 0.2,
-      maxTokens: 7000,
+      maxTokens: 8000,
+      thinking: { effort: "low" },
       messages: [
         {
           role: "user",
@@ -651,18 +654,41 @@ function markerList() {
 
 function renderMarkers() {
   els.markers.replaceChildren();
-  for (const m of markerList()) {
+  const W = els.markers.clientWidth || 400;
+  const H = els.markers.clientHeight || 300;
+  const minDx = (30 / W) * 1000;
+  const minDy = (30 / H) * 1000;
+  const placed = [];
+  const list = markerList();
+  // Issues first so their numbers keep the exact corner; parts move aside.
+  list.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "issue" ? -1 : 1));
+  for (const m of list) {
     const [y0, x0, y1, x1] = m.box;
-    const b = el("button", {
-      type: "button", class: `mk ${m.cls}`, "data-kind": m.kind, "data-id": m.id,
+    const box = el("button", {
+      type: "button", class: `mk ${m.cls}`, "data-kind": m.kind, "data-id": m.id, tabindex: "-1",
+      "aria-hidden": "true", onclick: () => select(m.kind, m.id, { reveal: "card" }),
+    });
+    box.style.top = `${y0 / 10}%`;
+    box.style.left = `${x0 / 10}%`;
+    box.style.width = `${(x1 - x0) / 10}%`;
+    box.style.height = `${(y1 - y0) / 10}%`;
+    els.markers.append(box);
+
+    // Tag at the box's top-left corner, nudged right/down until it does not cover another tag.
+    let tx = x0, ty = y0, guard = 0;
+    while (placed.some(([px, py]) => Math.abs(px - tx) < minDx && Math.abs(py - ty) < minDy) && guard++ < 12) {
+      tx += minDx;
+      if (tx > 980) { tx = x0; ty += minDy; }
+    }
+    placed.push([tx, ty]);
+    const tag = el("button", {
+      type: "button", class: `mtag ${m.cls}`, "data-kind": m.kind, "data-id": m.id, text: m.tag,
       "aria-label": `${m.kind === "issue" ? "Issue " + m.tag : m.tag}: ${m.name}`,
       onclick: () => select(m.kind, m.id, { reveal: "card" }),
-    }, el("span", { class: "tag", text: m.tag }));
-    b.style.top = `${y0 / 10}%`;
-    b.style.left = `${x0 / 10}%`;
-    b.style.width = `${(x1 - x0) / 10}%`;
-    b.style.height = `${(y1 - y0) / 10}%`;
-    els.markers.append(b);
+    });
+    tag.style.left = `${Math.min(97, Math.max(3, tx / 10))}%`;
+    tag.style.top = `${Math.min(96, Math.max(4, ty / 10))}%`;
+    els.markers.append(tag);
   }
   applySelection();
 }
@@ -672,7 +698,7 @@ function applySelection() {
   if (selected && selected.kind === "issue") (issueById(selected.id) || { componentIds: [] }).componentIds.forEach((id) => linkedParts.add(id));
   const isActive = (kind, id) =>
     selected && ((kind === selected.kind && id === selected.id) || (kind === "part" && linkedParts.has(id)));
-  els.markers.querySelectorAll(".mk").forEach((m) => m.classList.toggle("active", !!isActive(m.dataset.kind, m.dataset.id)));
+  els.markers.querySelectorAll(".mk, .mtag").forEach((m) => m.classList.toggle("active", !!isActive(m.dataset.kind, m.dataset.id)));
   els.markers.classList.toggle("dim", !!selected);
   document.querySelectorAll(".item[data-kind]").forEach((c) =>
     c.classList.toggle("active", !!(selected && c.dataset.kind === selected.kind && c.dataset.id === selected.id)),
@@ -692,6 +718,13 @@ function select(kind, id, { reveal } = {}) {
     if (r.bottom < 0 || r.top > window.innerHeight) els.stageImg.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 }
+
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (diag && !els.results.hidden) renderMarkers(); }, 150);
+});
+els.stageImg.addEventListener("load", () => { if (diag) renderMarkers(); });
 
 // layers
 document.querySelectorAll(".seg button").forEach((b) =>
