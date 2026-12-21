@@ -125,13 +125,27 @@ function loadImage(src) {
   });
 }
 
-function scaled(img, maxSide, quality) {
-  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+function toCanvas(src, maxSide, crop) {
+  // crop = [y0, x0, y1, x1] in 0-1000 units of src, or null for the whole image
+  const sw = src.naturalWidth || src.width;
+  const sh = src.naturalHeight || src.height;
+  const [cy0, cx0, cy1, cx1] = crop || [0, 0, 1000, 1000];
+  const sx = (cx0 / 1000) * sw, sy = (cy0 / 1000) * sh;
+  const w = ((cx1 - cx0) / 1000) * sw, h = ((cy1 - cy0) / 1000) * sh;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
   const c = document.createElement("canvas");
-  c.width = Math.round(img.naturalWidth * scale);
-  c.height = Math.round(img.naturalHeight * scale);
-  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", quality);
+  c.width = Math.max(1, Math.round(w * scale));
+  c.height = Math.max(1, Math.round(h * scale));
+  c.getContext("2d").drawImage(src, sx, sy, w, h, 0, 0, c.width, c.height);
+  return c;
+}
+
+const FULL_SIDE = 4096; // kept in memory only, used for cropping
+
+function variants(src, crop) {
+  const dataUrl = toCanvas(src, MAX_SIDE, crop).toDataURL("image/jpeg", 0.88);
+  const thumbUrl = toCanvas(src, THUMB_SIDE, crop).toDataURL("image/jpeg", 0.82);
+  return { dataUrl, base64: dataUrl.split(",")[1], mimeType: "image/jpeg", thumbUrl, thumbBase64: thumbUrl.split(",")[1] };
 }
 
 async function prepare(blob) {
@@ -142,12 +156,8 @@ async function prepare(blob) {
   const url = URL.createObjectURL(blob);
   try {
     const img = await loadImage(url);
-    const dataUrl = scaled(img, MAX_SIDE, 0.86);
-    const thumbUrl = scaled(img, THUMB_SIDE, 0.8);
-    return {
-      dataUrl, base64: dataUrl.split(",")[1], mimeType: "image/jpeg",
-      thumbUrl, thumbBase64: thumbUrl.split(",")[1],
-    };
+    const full = toCanvas(img, FULL_SIDE, null);
+    return { full, crop: null, ...variants(full, null) };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -383,9 +393,46 @@ function complete(req) {
   });
 }
 
+const LOCATE_PROMPT = `Find the electronic circuit in this photo: the breadboard or board together with every module, wire and part attached to it.
+Return ONLY JSON: {"found": boolean, "box": [ymin, xmin, ymax, xmax]} with integers 0-1000 relative to the image (0,0 = top-left). Make the box include all wires and parts, with no extra margin.`;
+
+// Phone photos often show a small board on a big background. Find the board first,
+// then analyze a full-resolution crop of it, so small wires and pins stay readable.
+async function autoCrop() {
+  if (!photo || photo.crop || photo.cropChecked) return;
+  photo.cropChecked = true;
+  try {
+    const reply = await complete({
+      systemPrompt: LOCATE_PROMPT,
+      temperature: 0,
+      maxTokens: 300,
+      messages: [{ role: "user", content: [
+        { type: "text", text: "Locate the circuit." },
+        { type: "image", data: photo.thumbBase64, mimeType: "image/jpeg" },
+      ] }],
+    });
+    const r = parseJsonObject(reply.content && reply.content.text);
+    const box = r && r.found !== false ? normBox(r.box) : null;
+    if (!box) return;
+    // Add a margin so nothing at the edge is cut.
+    const padY = (box[2] - box[0]) * 0.08 + 15;
+    const padX = (box[3] - box[1]) * 0.08 + 15;
+    const crop = [
+      Math.max(0, box[0] - padY), Math.max(0, box[1] - padX),
+      Math.min(1000, box[2] + padY), Math.min(1000, box[3] + padX),
+    ];
+    const area = ((crop[2] - crop[0]) * (crop[3] - crop[1])) / 1e6;
+    if (area > 0.7) return; // the circuit already fills the photo
+    Object.assign(photo, variants(photo.full, crop), { crop });
+    els.preview.src = photo.dataUrl;
+  } catch {
+    /* cropping is a bonus; analyze the whole photo if it fails */
+  }
+}
+
 const PROGRESS = [
-  [0, 8, "Reading the photo…"],
-  [2500, 30, "Finding components…"],
+  [0, 8, "Finding the circuit in your photo…"],
+  [3500, 30, "Finding components…"],
   [6000, 55, "Tracing the wiring…"],
   [10000, 75, "Checking for faults…"],
   [15000, 88, "Writing your fix plan…"],
@@ -412,6 +459,7 @@ els.analyze.addEventListener("click", async () => {
   startProgress();
   try {
     if (!visionHint) await pickVisionModel();
+    await autoCrop();
     const reply = await complete({
       systemPrompt: DIAGNOSIS_PROMPT,
       temperature: 0.2,
@@ -429,6 +477,7 @@ els.analyze.addEventListener("click", async () => {
     });
     diag = normalize(parseJsonObject(reply.content && reply.content.text), reply.model);
     diag.photo = photo.thumbUrl;
+    diag.cropped = !!photo.crop;
     chatHistory = [];
     els.chat.textContent = "";
     selected = null;
@@ -493,8 +542,11 @@ function renderAll() {
   els.nChecks.textContent = diag.issues.filter((x) => x.severity === "warn").length;
   els.nParts.textContent = diag.components.length;
   els.nConf.textContent = `${Math.round(diag.confidence * 100)}%`;
-  els.quality.hidden = diag.photoQuality.ok || !diag.photoQuality.tip;
-  els.quality.textContent = diag.photoQuality.tip ? `Photo tip: ${diag.photoQuality.tip}` : "";
+  const notes = [];
+  if (diag.cropped) notes.push("Zoomed in on your circuit automatically.");
+  if (!diag.photoQuality.ok && diag.photoQuality.tip) notes.push(`Photo tip: ${diag.photoQuality.tip}`);
+  els.quality.hidden = !notes.length;
+  els.quality.textContent = notes.join(" ");
   els.tIssues.textContent = diag.issues.length;
   els.tParts.textContent = diag.components.length;
 
