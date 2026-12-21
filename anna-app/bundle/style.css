@@ -157,11 +157,15 @@ button:focus-visible, input:focus-visible, .drop:focus-visible, .item:focus-visi
 .stat span { font-size: 12px; color: var(--muted); }
 .stat.s-error b { color: var(--err); }
 .stat.s-warn b { color: var(--warn); }
-.quality { margin: 12px 0 0; font-size: 13px; color: var(--warn); }
+.quality { margin: 12px 0 0; font-size: 13px; color: var(--text-2); }
 
 /* ---------- photo + markers ---------- */
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; align-items: start; }
 .photo-card { position: sticky; top: 10px; }
+.secondary.small { min-height: 44px; padding: 6px 12px; font-size: 13px; margin-left: auto; }
+.photo-card.big .stage { width: 100%; }
+.photo-card.big .stage img { width: 100%; max-height: none; }
+.photo-card.big { position: static; }
 .photo-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .seg { display: inline-flex; border: 1px solid var(--border-2); border-radius: 8px; overflow: hidden; }
 .seg button { min-height: 44px; min-width: 56px; padding: 6px 12px; background: transparent; color: var(--text-2); border: none; font-size: 13px; }

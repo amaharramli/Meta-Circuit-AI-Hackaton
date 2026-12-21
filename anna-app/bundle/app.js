@@ -551,7 +551,7 @@ function renderAll() {
   els.tParts.textContent = diag.components.length;
 
   // photo
-  els.stageImg.src = diag.photo || (photo && photo.dataUrl) || "";
+  els.stageImg.src = (photo && photo.dataUrl) || diag.photo || "";
   document.querySelectorAll(".seg button").forEach((b) => {
     const on = b.dataset.layer === layer;
     b.classList.toggle("on", on);
@@ -773,6 +773,15 @@ function select(kind, id, { reveal } = {}) {
     if (r.bottom < 0 || r.top > window.innerHeight) els.stageImg.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 }
+
+const zoomBtn = $("zoom-btn");
+zoomBtn.addEventListener("click", () => {
+  const card = zoomBtn.closest(".photo-card");
+  const big = card.classList.toggle("big");
+  zoomBtn.textContent = big ? "Fit to screen" : "Enlarge";
+  zoomBtn.setAttribute("aria-pressed", String(big));
+  requestAnimationFrame(renderMarkers);
+});
 
 let resizeTimer = null;
 window.addEventListener("resize", () => {
