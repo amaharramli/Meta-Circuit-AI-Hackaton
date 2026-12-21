@@ -228,7 +228,10 @@ els.newPhoto.addEventListener("click", () => {
 
 function resetPhoto() {
   photo = null;
+  // A new photo starts a new check: hide the old result so it is not mistaken for the new one.
   els.capture.classList.remove("compact");
+  els.results.hidden = true;
+  selected = null;
   els.preview.hidden = true;
   els.preview.removeAttribute("src");
   els.dropText.hidden = false;
